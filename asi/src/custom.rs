@@ -9,7 +9,7 @@
 //! answered by the text lookup hook (songs.rs), our icon keys by the two icon hooks below, each with a texture and a
 //! mip slot of its own (icon.rs has the details). Nothing here runs unless a name or logo is set.
 use crate::game::*;
-use crate::{hook, icon, log, probe, setup};
+use crate::{config_format, hook, icon, log, probe, setup};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 use windows_sys::Win32::System::Memory::{VirtualAlloc, MEM_COMMIT, MEM_RESERVE, PAGE_READWRITE};
@@ -21,10 +21,14 @@ struct Station {
     model: AtomicU32,    // the station's own name key: its text block is borrowed (songs.rs)
     icon_key: u64,       // 0: the game's icon
     pixels: usize,       // our 256x256 RGBA buffer
+    made: bool,          // a station of the player's own: the game has no row for it
     entry: AtomicUsize,  // registry entry, once the texture is in its slot
     slot: AtomicUsize,
     texture: AtomicUsize,
 }
+
+/// The icon of a made station with no logo of its own.
+const DEFAULT_LOGO: &[u8] = include_bytes!("../default_station.png");
 
 static TABLE: OnceLock<Vec<Station>> = OnceLock::new();
 static IMAGE: AtomicUsize = AtomicUsize::new(0);
@@ -58,6 +62,21 @@ unsafe extern "system" fn row_scan(rows: usize, count: u16, hash: u32, out: usiz
         }
         e += 0x18;
     }
+    // a made station: the template's row with our hash, name and icon
+    if let Some(s) = stations().iter().find(|s| s.made && s.hash == hash) {
+        let mut e = rows;
+        for _ in 0..count {
+            if rd(e) == setup::TEMPLATE {
+                setup::copy_row(e, out);
+                core::ptr::write_unaligned(out as *mut u32, hash);
+                s.model.store(rd(e + 4), Ordering::Relaxed);
+                core::ptr::write_unaligned((out + 4) as *mut u32, s.name_key);
+                if s.entry.load(Ordering::Acquire) != 0 { core::ptr::write_unaligned((out + 8) as *mut u64, s.icon_key); }
+                return;
+            }
+            e += 0x18;
+        }
+    }
     core::ptr::write_unaligned((out + 4) as *mut u32, setup::NO_TEXT);
 }
 
@@ -82,7 +101,15 @@ unsafe fn page() -> usize { VirtualAlloc(std::ptr::null(), 0x40000, MEM_COMMIT |
 
 /// Read the settings, decode the logos, put the hooks in. Called once, from the start-up thread.
 unsafe fn install(image: usize) {
-    let wanted = crate::spotify::custom();
+    // the game's stations with a name or logo, then the made ones that are on the wheel (always both)
+    let mut wanted: Vec<(u32, String, String)> = crate::spotify::custom().iter()
+        .filter(|c| config_format::new_slot(c.0).is_none()).cloned().collect();
+    for hash in setup::added() {
+        let Some(slot) = config_format::new_slot(hash) else { continue };
+        let own = crate::spotify::custom().iter().find(|c| c.0 == hash);
+        let name = own.map(|c| c.1.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| config_format::new_name(slot));
+        wanted.push((hash, name, own.map(|c| c.2.clone()).unwrap_or_default()));
+    }
     if wanted.is_empty() { return; }
     IMAGE.store(image, Ordering::SeqCst);
     icon::tls_ready(image);
@@ -90,7 +117,7 @@ unsafe fn install(image: usize) {
     let logos_ok = icon::linear_layout_ok(image);
     let mut table = Vec::new();
     for (i, (hash, name, logo)) in wanted.iter().enumerate() {
-        let mut s = Station { hash: *hash, name_key: 0, name_obj: 0, model: AtomicU32::new(0), icon_key: 0, pixels: 0,
+        let mut s = Station { hash: *hash, name_key: 0, name_obj: 0, model: AtomicU32::new(0), icon_key: 0, pixels: 0, made: config_format::new_slot(*hash).is_some(),
             entry: AtomicUsize::new(0), slot: AtomicUsize::new(0), texture: AtomicUsize::new(0) };
         if !name.is_empty() {
             match vt {
@@ -108,11 +135,17 @@ unsafe fn install(image: usize) {
                 None => log("custom: station names are not available in this game session"),
             }
         }
-        if !logo.is_empty() && logos_ok {
+        if (!logo.is_empty() || s.made) && logos_ok {
             let path = crate::our_dir().join(logo);
             let key = icon::OWN_KEY.wrapping_add(1 + i as u64);
-            let pixels = std::fs::read(&path).map_err(|e| e.to_string())
-                .and_then(|data| crate::art::decode_icon(&data).map_err(|e| e.to_string())?.ok_or_else(|| "not a usable picture".into()));
+            let decode = |data: &[u8]| crate::art::decode_icon(data).map_err(|e| e.to_string())
+                .and_then(|p| p.ok_or_else(|| "not a usable picture".to_string()));
+            let mut pixels = if logo.is_empty() { decode(DEFAULT_LOGO) }
+                             else { std::fs::read(&path).map_err(|e| e.to_string()).and_then(|d| decode(&d)) };
+            if let (Err(e), true) = (&pixels, s.made) {
+                log(&format!("custom: {}: {e}; the default picture instead", crate::log_path(&path)));
+                pixels = decode(DEFAULT_LOGO);
+            }
             match pixels {
                 Ok(px) if icon::lookup(image, key) == 0 => {
                     let buf = page();

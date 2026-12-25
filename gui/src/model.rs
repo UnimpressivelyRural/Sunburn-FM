@@ -1,9 +1,16 @@
 // New in VI OpenWorld Radio, written by an AI (Claude).
 
 //! What the window edits, and how it is read from and written to ow_radio_stations.txt.
-use crate::config_format::{parse, STATIONS};
+use crate::config_format::{new_name, new_slot, parse, MAX_NEW, STATIONS};
 
+/// The game's stations are rows 0..N; the player's own are rows N..ALL.
 pub const N: usize = STATIONS.len();
+pub const ALL: usize = N + MAX_NEW;
+
+/// The row of the station with this name hash.
+fn row_of(hash: u32) -> Option<usize> { STATIONS.iter().position(|s| s.1 == hash).or_else(|| new_slot(hash).map(|k| N + k)) }
+/// What the settings file calls a row's station.
+fn key_of(i: usize) -> String { if i < N { STATIONS[i].0.to_string() } else { format!("new{}", i - N + 1) } }
 
 const HEADER: &str = "\
 # VI OpenWorld Radio settings
@@ -55,6 +62,7 @@ pub struct Row {
     pub link: String,
     pub name: String, // own name on the wheel; empty: the game's
     pub logo: String, // own picture, path from the mod folder; empty: the game's
+    pub made: bool,   // a station of the player's own that has been created (rows N.. only)
 }
 
 /// Longest station name the app lets through.
@@ -63,7 +71,7 @@ pub const LOGO_DIR: &str = "ow_radio_logos";
 
 /// Where the app keeps a station's picture (path from the mod folder).
 pub fn logo_path(i: usize) -> String {
-    let file: String = STATIONS[i].0.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
+    let file: String = key_of(i).chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
     format!("{LOGO_DIR}/{file}.png")
 }
 
@@ -87,26 +95,46 @@ pub fn link_of(id: &str) -> String { format!("https://open.spotify.com/playlist/
 impl Model {
     pub fn load(text: &str) -> Model {
         let (c, _) = parse(text);
-        let mut rows = vec![Row::default(); N];
+        let mut rows = vec![Row::default(); ALL];
         // links of stations switched off, remembered in comments
         for line in text.lines() {
             if let Some((name, link)) = line.trim().strip_prefix("# off.").and_then(|l| l.split_once('=')) {
-                if let Some(i) = STATIONS.iter().position(|s| s.0.eq_ignore_ascii_case(name.trim())) { rows[i].link = link.trim().to_string(); }
+                if let Some(i) = (0..ALL).find(|&i| key_of(i).eq_ignore_ascii_case(name.trim())) {
+                    rows[i].link = link.trim().to_string();
+                    rows[i].made = i >= N;
+                }
             }
         }
         for (hash, p) in &c.stations {
-            if let Some(i) = STATIONS.iter().position(|s| s.1 == *hash) { rows[i].on = true; rows[i].link = link_of(&c.playlists[*p].1); }
+            if let Some(i) = row_of(*hash) { rows[i].on = true; rows[i].made = i >= N; rows[i].link = link_of(&c.playlists[*p].1); }
         }
         for (hash, name, logo) in &c.custom {
-            if let Some(i) = STATIONS.iter().position(|s| s.1 == *hash) { rows[i].name = name.clone(); rows[i].logo = logo.clone(); }
+            if let Some(i) = row_of(*hash) { rows[i].name = name.clone(); rows[i].logo = logo.clone(); rows[i].made = i >= N; }
         }
-        let extra = c.stations.iter().filter(|s| !STATIONS.iter().any(|k| k.1 == s.0))
+        let extra = c.stations.iter().filter(|s| row_of(s.0).is_none())
             .map(|s| format!("station.0x{:08x} = {}", s.0, c.playlists[s.1].0)).collect();
         Model { client_id: c.client_id, artist_max_chars: c.artist_max_chars, rows, names: c.playlists, extra }
     }
 
     /// Stations switched on without a usable playlist link.
-    pub fn problems(&self) -> Vec<usize> { (0..N).filter(|&i| self.rows[i].on && playlist_id(&self.rows[i].link).is_none()).collect() }
+    /// A station of the player's own always needs one.
+    pub fn problems(&self) -> Vec<usize> {
+        (0..ALL).filter(|&i| { let r = &self.rows[i]; (if i < N { r.on } else { r.made }) && playlist_id(&r.link).is_none() }).collect()
+    }
+
+    /// A row's station, as the window names it.
+    pub fn label(&self, i: usize) -> String {
+        if i < N { return STATIONS[i].0.to_string(); }
+        let name = self.rows[i].name.trim();
+        if name.is_empty() { new_name(i - N) } else { name.to_string() }
+    }
+
+    /// Start a station of the player's own in the first free row. None: all are taken.
+    pub fn create(&mut self) -> Option<usize> {
+        let i = (N..ALL).find(|&i| !self.rows[i].made)?;
+        self.rows[i] = Row { made: true, ..Default::default() };
+        Some(i)
+    }
 
     pub fn to_text(&self) -> String {
         let mut used: Vec<(String, String)> = Vec::new(); // name, id
@@ -121,8 +149,10 @@ impl Model {
         let mut stations = String::new();
         let mut off = String::new();
         for (i, r) in self.rows.iter().enumerate() {
-            let station = STATIONS[i].0;
-            match (r.on, playlist_id(&r.link)) {
+            if i >= N && !r.made { continue; }
+            if i >= N && !stations.contains("# Your own") { stations += "# Your own stations, added to the wheel\n"; }
+            let station = key_of(i);
+            match (r.on || r.made, playlist_id(&r.link)) {
                 (true, Some(id)) => stations += &format!("station.{station} = {}\n", name_for(&id)),
                 (_, id) => {
                     stations += &format!("station.{station} = default\n");
@@ -141,8 +171,9 @@ impl Model {
         let playlists: String = used.iter().map(|(n, id)| format!("playlist.{n} = {}\n", link_of(id))).collect();
         let mut custom = String::new();
         for (i, r) in self.rows.iter().enumerate() {
-            let station = STATIONS[i].0;
-            let name = r.name.trim();
+            if i >= N && !r.made { continue; }
+            let station = key_of(i);
+            let name = if i < N { r.name.trim().to_string() } else { self.label(i) };
             if !name.is_empty() { custom += &format!("name.{station} = {name}\n"); }
             if !r.logo.is_empty() { custom += &format!("logo.{station} = {}\n", r.logo); }
         }
@@ -253,6 +284,31 @@ mod tests {
         adopt_old_files(&dir);
         assert_eq!(std::fs::read_to_string(dir.join("ow_radio_stations.txt")).unwrap(), "new");
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn made_stations_are_written_read_back_and_removed() {
+        let mut m = Model::load(SAMPLE);
+        let (a, b) = (m.create().unwrap(), m.create().unwrap());
+        assert_eq!((a, b), (N, N + 1));
+        assert_eq!(m.problems(), vec![a, b]); // no playlist yet
+        m.rows[a].link = "spotify:playlist:1234567890123456789012".into();
+        m.rows[a].name = "Night Drive".into();
+        m.rows[b].link = "spotify:playlist:2234567890123456789012".into();
+        let text = m.to_text();
+        let (c, bad) = parse(&text);
+        assert!(bad.is_empty(), "{bad:?}");
+        assert_eq!(c.stations.len(), 12);
+        assert!(c.stations.iter().any(|s| s.0 == crate::config_format::NEW_STATIONS[0]));
+        assert!(c.custom.iter().any(|s| s.0 == crate::config_format::NEW_STATIONS[1] && s.1 == "My Station 2"));
+        let mut again = Model::load(&text);
+        assert!(again.rows[a].made && again.rows[b].made && again.rows[a].name == "Night Drive");
+        again.rows[a] = Row::default(); // removed: the other keeps its place
+        let c = parse(&again.to_text()).0;
+        assert_eq!(c.stations.len(), 11);
+        assert!(!c.custom.iter().any(|s| s.0 == crate::config_format::NEW_STATIONS[0]));
+        for _ in 0..4 { assert!(again.create().is_some()); }
+        assert!(again.create().is_none());
     }
 
     #[test]

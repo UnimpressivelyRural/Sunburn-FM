@@ -86,6 +86,10 @@ terms also limit how its audio may be used. Read them; this project has not been
 5. **Customize** tab (optional): rename stations (up to 32 characters) or add logos. Logos must be square.
 6. Press **Apply**.
 
+**Your own stations (optional).** Under the game's stations, press **+ Create a station**, type a name and paste a
+playlist link, then press **Apply**. You can create up to 5. They are added to the radio wheel and show a music note
+until you give them a logo on the **Customize** tab. **Remove** takes one away.
+
 ## Step 5: Play
 
 Start Spotify, then the game. Get in a car and pick one of your stations. Close the game before changing settings.

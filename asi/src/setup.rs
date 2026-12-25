@@ -1,5 +1,5 @@
 // From GTA-VI-Spotify-Radio by c4k3ss (MIT): https://github.com/c4k3ss/GTA-VI-Spotify-Radio
-// Modified for VI OpenWorld Radio by an AI (Claude).
+// Modified for VI OpenWorld Radio by an AI (Claude): several stations of the player's can be added.
 
 //! Step 2: the v1 recipe in-process. Clone an idle wheel station (VCRR by default) into our own page as the "Spotify"
 //! station, and give it a wheel row of its own. What the clone's music streams do is silence.rs's and inject.rs's
@@ -70,15 +70,21 @@ pub unsafe fn ui_ready(r: usize) -> bool {
     tab != 0 && (0..n).any(|i| rd(tab + i * ROW_SIZE) == TEMPLATE)
 }
 
-/// Clone the template into a fresh page and insert it at the end of the wheel. Returns the clone address.
-pub unsafe fn add_station(r: usize) -> Result<usize, String> {
+/// The stations added to the wheel so far, by name hash.
+static ADDED: Mutex<Vec<u32>> = Mutex::new(Vec::new());
+pub fn added() -> Vec<u32> { ADDED.lock().map(|a| a.clone()).unwrap_or_default() }
+
+/// Clone the template into a fresh page and insert it at the end of the wheel, as the station with name hash `hash`.
+/// Returns the clone address. CLONE (the station our audio goes to) is link.rs's: it follows the player's tuning.
+pub unsafe fn add_station(r: usize, hash: u32) -> Result<usize, String> {
     if let Some((_, t)) = find_in_list(r, TEMPLATE) { TEMPLATE_AT.store(t, Ordering::SeqCst); }
-    if let Some((i, s)) = find_in_list(r, RC_HASH) { CLONE.store(s, Ordering::SeqCst); log(&format!("custom station already in the list at {i} ({s:#x})")); return Ok(s); }
+    let done = || { if let Ok(mut a) = ADDED.lock() { if !a.contains(&hash) { a.push(hash); } } };
+    if let Some((i, s)) = find_in_list(r, hash) { done(); log(&format!("new station {hash:#010x} already in the list at {i} ({s:#x})")); return Ok(s); }
     let (ti, tpl) = find_in_list(r, TEMPLATE).ok_or("template station (VCRR) not in the list")?;
     let ok = rq(tpl) == tpl && rq(tpl + 0x18) == tpl + 0x20 && rq(tpl + 0x190) == tpl + 0x198 && rq(tpl + 0x268) == tpl + 0x270;
     if !ok { return Err("template self pointers do not match the known layout".into()); }
     let count = station_count(r) as usize; let wheel = wheel_count(r) as usize;
-    if !(100..255).contains(&count) || !(20..=24).contains(&wheel) { return Err(format!("unexpected count {count} / wheel {wheel}")); }
+    if !(100..255).contains(&count) || !(20..=30).contains(&wheel) { return Err(format!("unexpected count {count} / wheel {wheel}")); }
     let asset = rq(tpl + ST_ASSET);
     let page = VirtualAlloc(std::ptr::null(), 0x1000, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE) as usize;
     if page == 0 { return Err("VirtualAlloc failed".into()); }
@@ -101,17 +107,17 @@ pub unsafe fn add_station(r: usize) -> Result<usize, String> {
     st[0x350..0x360].fill(0); st[0x368..0x3a0].fill(0); wq(page + 0x3a0, 0xbff0000000000000);
     st[0x3e7..0x60a].fill(0); wd(page + ST_SLOT, 0xffffffff);
     // asset: our hash, no tracks, no refs
-    wd(page + AS_OFF + 8, RC_HASH);
+    wd(page + AS_OFF + 8, hash);
     if alen > 0x48 { wd(page + AS_OFF + 0x3c, 0); a[0x40..alen].fill(0); }
     wd(page + AS_OFF + 0x38, 0); wd(page + AS_OFF + 0x14, 0xffffffff); a[0x18..0x40].fill(0);
     wd(page + AS_OFF + 0x2c, 0xffffffff); // no stereo submix effect (0 is not "none"; matters once the station plays, item 3)
     log(&format!("clone page {page:#x} from template wheel[{ti}] {tpl:#x} (asset {alen:#x} bytes)"));
-    CLONE.store(page, Ordering::SeqCst);   // before the insert: the hook must already know it
     // list insert: list[count] = list[wheel]; count+1; list[wheel] = clone; wheel+1; changed
     let l = r + O_LIST;
     wq(l + 8 * count, rq(l + 8 * wheel)); wd(r + O_COUNT, (count + 1) as u32);
     wq(l + 8 * wheel, page); wd(r + O_WHEEL, (wheel + 1) as u32); wd(r + O_CHANGE, 1);
-    log(&format!("custom station inserted at wheel slot {wheel}; count {count}->{}", count + 1));
+    done();
+    log(&format!("new station {hash:#010x} inserted at wheel slot {wheel}; count {count}->{}", count + 1));
     Ok(page)
 }
 

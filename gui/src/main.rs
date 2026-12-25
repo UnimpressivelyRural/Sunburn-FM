@@ -16,7 +16,7 @@ mod vise;
 
 use config_format::STATIONS;
 use eframe::egui::{self, Color32, RichText};
-use model::{playlist_id, Model, N, NAME_MAX_CHARS};
+use model::{playlist_id, Model, ALL, N, NAME_MAX_CHARS};
 use theme::{BAD, GOOD};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -124,8 +124,8 @@ impl App {
     fn apply(&mut self) {
         let bad = self.model.problems();
         if !bad.is_empty() {
-            let names: Vec<&str> = bad.iter().map(|&i| STATIONS[i].0).collect();
-            self.status = (format!("Not saved. Add a playlist link or untick: {}", names.join(", ")), BAD);
+            let names: Vec<String> = bad.iter().map(|&i| self.model.label(i)).collect();
+            self.status = (format!("Not saved. Add a playlist link, or untick or remove: {}", names.join(", ")), BAD);
             return;
         }
         if let Err(e) = self.save_pictures() {
@@ -138,7 +138,7 @@ impl App {
         match std::fs::write(&tmp, &text).and_then(|()| std::fs::rename(&tmp, &path)) {
             Ok(()) => {
                 self.saved = text;
-                let n = self.model.rows.iter().filter(|r| r.on).count();
+                let n = self.model.rows.iter().filter(|r| r.on || r.made).count();
                 self.status = (format!("Saved. {n} stations play your playlists. Start or restart the game to see the change."), GOOD);
                 self.check();
             }
@@ -171,9 +171,13 @@ impl App {
     }
 
     fn preview(&mut self, ctx: &egui::Context, i: usize) -> Option<egui::TextureHandle> {
-        if self.model.rows[i].logo.is_empty() { return None; }
+        let plain = self.model.rows[i].logo.is_empty();
+        if plain && i < N { return None; }
         if !self.previews.contains_key(&i) {
-            let picture = self.pictures.get(&i).cloned().or_else(|| logo::load(&self.dir.join(&self.model.rows[i].logo)).ok());
+            let default = || image::load_from_memory(include_bytes!("../../asi/default_station.png")).ok().map(|p| p.to_rgba8());
+            let picture = if plain { default() } else {
+                self.pictures.get(&i).cloned().or_else(|| logo::load(&self.dir.join(&self.model.rows[i].logo)).ok())
+            };
             let texture = picture.map(|p| {
                 let size = [p.width() as usize, p.height() as usize];
                 ctx.load_texture(format!("logo{i}"), egui::ColorImage::from_rgba_unmultiplied(size, p.as_raw()), egui::TextureOptions::LINEAR)
@@ -188,8 +192,9 @@ impl App {
         ui.label(RichText::new("Logos must be square (same width and height). They are resized, never cropped. You can also drag one onto a station's row.").weak());
         ui.checkbox(&mut self.all_stations, "Show all stations, not only the ones with your playlists");
         ui.add_space(6.0);
-        let shown: Vec<usize> = (0..N).filter(|&i| {
+        let shown: Vec<usize> = (0..ALL).filter(|&i| {
             let r = &self.model.rows[i];
+            if i >= N { return r.made; }
             self.all_stations || r.on || !r.name.is_empty() || !r.logo.is_empty()
         }).collect();
         if shown.is_empty() { ui.label("No station has a playlist yet. Tick one on the Stations tab, or show all stations."); }
@@ -208,9 +213,11 @@ impl App {
                         ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, "game", egui::FontId::proportional(12.0), theme::DIM);
                     }
                 }
-                ui.label(STATIONS[i].0);
+                let station = if i < N { STATIONS[i].0.to_string() } else { "Your station".to_string() };
+                ui.label(station);
+                let hint = if i < N { STATIONS[i].0.to_string() } else { config_format::new_name(i - N) };
                 let name = &mut self.model.rows[i].name;
-                ui.add_sized([250.0, 24.0], egui::TextEdit::singleline(name).hint_text(STATIONS[i].0).char_limit(NAME_MAX_CHARS));
+                ui.add_sized([250.0, 24.0], egui::TextEdit::singleline(name).hint_text(hint).char_limit(NAME_MAX_CHARS));
                 let row = ui.horizontal(|ui| {
                     #[cfg(windows)]
                     if ui.button("Choose logo...").clicked() {
@@ -218,9 +225,10 @@ impl App {
                             pick = Some((i, p));
                         }
                     }
-                    let changed = !self.model.rows[i].name.is_empty() || !self.model.rows[i].logo.is_empty();
+                    // a made station keeps its name here: Reset only takes its logo off
+                    let changed = (i < N && !self.model.rows[i].name.is_empty()) || !self.model.rows[i].logo.is_empty();
                     if ui.add_enabled(changed, egui::Button::new("Reset")).clicked() {
-                        self.model.rows[i].name.clear();
+                        if i < N { self.model.rows[i].name.clear(); }
                         self.model.rows[i].logo.clear();
                         self.pictures.remove(&i);
                         self.previews.remove(&i);
@@ -318,23 +326,38 @@ impl App {
         });
         ui.add_space(6.0);
         let mut recheck = false;
-        egui::Grid::new("stations").num_columns(3).spacing([10.0, 6.0]).striped(true).show(ui, |ui| {
-            for i in 0..N {
+        let mut removed = None;
+        egui::Grid::new("stations").num_columns(4).spacing([10.0, 6.0]).striped(true).show(ui, |ui| {
+            for i in 0..ALL {
                 let row = &mut self.model.rows[i];
-                ui.checkbox(&mut row.on, STATIONS[i].0);
+                if i < N { ui.checkbox(&mut row.on, STATIONS[i].0); }
+                else if row.made {
+                    ui.add_sized([150.0, 20.0], egui::TextEdit::singleline(&mut row.name).hint_text("Station name").char_limit(NAME_MAX_CHARS));
+                } else { continue; }
                 let edit = ui.add_sized([330.0, 20.0], egui::TextEdit::singleline(&mut row.link).hint_text("paste a playlist link here"));
                 if edit.changed() && playlist_id(&row.link).is_some() { row.on = true; recheck = true; }
                 match playlist_id(&row.link).map(|id| self.playlists.get(&id)) {
                     Some(Some(Ok((name, total)))) => { ui.colored_label(GOOD, format!("{} ({total} songs)", shortened(name, 24))); }
                     Some(Some(Err(e))) => { ui.colored_label(BAD, e); }
                     Some(None) => { ui.label(""); }
-                    None if row.on => { ui.colored_label(BAD, "needs a playlist link"); }
+                    None if row.on || row.made => { ui.colored_label(BAD, "needs a playlist link"); }
                     None if !row.link.trim().is_empty() => { ui.colored_label(BAD, "not a playlist link"); }
                     None => { ui.label(""); }
                 }
+                if i >= N && ui.button("Remove").clicked() { removed = Some(i); }
                 ui.end_row();
             }
         });
+        if let Some(i) = removed {
+            self.model.rows[i] = Default::default();
+            self.pictures.remove(&i);
+            self.previews.remove(&i);
+        }
+        ui.add_space(8.0);
+        let room = (N..ALL).any(|i| !self.model.rows[i].made);
+        if ui.add_enabled(room, egui::Button::new("+ Create a station")).clicked() { self.model.create(); }
+        let note = if room { "Adds a new station to the wheel. Give it a logo on the Customize tab." } else { "That is the most stations you can create." };
+        ui.label(RichText::new(note).weak());
         if recheck { self.check(); }
     }
 }

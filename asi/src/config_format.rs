@@ -13,6 +13,30 @@ pub const STATIONS: [(&str, u32); 22] = [
     ("Worldwide FM", 0xacbc6409),
 ];
 
+/// Stations the player makes, added to the wheel after the game's: `new1` .. `new5` in the settings.
+pub const MAX_NEW: usize = 5;
+pub const NEW_STATIONS: [u32; MAX_NEW] = [joaat("ow_radio_new1"), joaat("ow_radio_new2"), joaat("ow_radio_new3"),
+    joaat("ow_radio_new4"), joaat("ow_radio_new5")];
+
+/// Which made station has this name hash (0 = new1).
+pub fn new_slot(hash: u32) -> Option<usize> { NEW_STATIONS.iter().position(|h| *h == hash) }
+/// What a made station is called until the player names it.
+pub fn new_name(slot: usize) -> String { format!("My Station {}", slot + 1) }
+
+/// The game's name hash (Jenkins one-at-a-time, lower case).
+const fn joaat(s: &str) -> u32 {
+    let (b, mut h, mut i) = (s.as_bytes(), 0u32, 0);
+    while i < b.len() {
+        h = h.wrapping_add(b[i].to_ascii_lowercase() as u32);
+        h = h.wrapping_add(h << 10);
+        h ^= h >> 6;
+        i += 1;
+    }
+    h = h.wrapping_add(h << 3);
+    h ^= h >> 11;
+    h.wrapping_add(h << 15)
+}
+
 pub struct Config { pub client_id: String, pub playlists: Vec<(String, String)>, pub stations: Vec<(u32, usize)>, pub artist_max_chars: usize,
     /// (station hash, own name or empty, own logo's path or empty)
     pub custom: Vec<(u32, String, String)> }
@@ -42,6 +66,7 @@ pub fn fit_artists(artists: &[String], max: usize) -> String {
 
 fn hash_of(station: &str) -> Option<u32> {
     STATIONS.iter().find(|s| s.0.eq_ignore_ascii_case(station)).map(|s| s.1)
+        .or_else(|| (0..MAX_NEW).find(|i| station.eq_ignore_ascii_case(&format!("new{}", i + 1))).map(|i| NEW_STATIONS[i]))
         .or_else(|| station.strip_prefix("0x").and_then(|h| u32::from_str_radix(h, 16).ok()))
 }
 

@@ -365,11 +365,18 @@ fn start_up() -> u32 { unsafe {
         log(&format!("  wheel[{i}] station {st:#x} hash {h:#010x}"));
     }
     IMAGE.store(base, Ordering::SeqCst);
-    // All-stations mode: no extra station, names or icons. The audio hook follows whichever station the player tunes.
+    // The audio hook follows whichever station the player tunes. Stations of the player's own are added below.
     if let Err(e) = inject::install(base) { log(&format!("inject: {e}")); }
     beat::start();
     if let Err(e) = songs::install(base, 0) { log(&format!("songs: {e}; no song names on the wheel")); }
     spotify::start();
+    // the player's own stations, only with both hooks in: without them a new one would be a nameless copy of VCRR
+    if inject::installed() && songs::name_in() {
+        for (slot, hash) in config_format::NEW_STATIONS.iter().enumerate() {
+            if spotify::playlist_for(*hash).is_none() { continue; }
+            retry(&format!("new station {}", slot + 1), 10, 2, || setup::add_station(r, *hash));
+        }
+    }
     link::start();
     close::start();
     while !QUIT.load(Ordering::SeqCst) {
