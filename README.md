@@ -1,7 +1,5 @@
 # VI OpenWorld Radio
 
-**Fluxer:** S#7776
-
 Convert in-game radio stations to your unique Spotify playlists. 
 
 **Built on [GTA-VI-Spotify-Radio](https://github.com/c4k3ss/GTA-VI-Spotify-Radio) by c4k3ss.** See [CREDITS.md](CREDITS.md).
