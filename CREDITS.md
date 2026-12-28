@@ -19,4 +19,6 @@ c4k3ss does not maintain or endorse this project. Please report problems here, n
 
 * [VI-Patch](https://github.com/ZiZc3/VI-Patch) by ZiZc3: the wave player method, credited by the original project.
 * [VISE](https://github.com/letilav0/VISE) by letilav0: the mod loader. Not included here.
+* [Barlow Condensed](https://github.com/jpt/barlow) by The Barlow Project Authors: the on-screen font, under the SIL Open
+  Font License ([asi/FONT-LICENSE.txt](asi/FONT-LICENSE.txt), `FONT-LICENSE.txt` in the download).
 * Rust libraries: see [THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt).

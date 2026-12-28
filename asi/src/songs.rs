@@ -75,6 +75,8 @@ static LIST_MOVED_SAID: AtomicBool = AtomicBool::new(false);
 /// the player got out can't count it). link.rs takes it each tick: a radio in the world whose wheel shows our station
 /// (the house radio the player tunes, #18) counts as the player's own radio, as the car radio does.
 pub static WHEEL: AtomicU64 = AtomicU64::new(0);
+/// hud.rs is asking for a game station's song: that is not the wheel looking.
+pub static ASKING: AtomicBool = AtomicBool::new(false);
 static ORIG_RESOLVE: AtomicUsize = AtomicUsize::new(0);
 static PATCHES: Mutex<Vec<(usize, Vec<u8>, Vec<u8>)>> = Mutex::new(Vec::new());
 static GEN: AtomicUsize = AtomicUsize::new(0);
@@ -151,7 +153,7 @@ unsafe extern "system" fn title_stream_key_hook(out: *mut u32, stream: usize) {
     let f: unsafe extern "system" fn(*mut u32, usize) = std::mem::transmute(ORIG_TITLE_STREAM.load(Ordering::Relaxed));
     f(out, stream);
     let ours = ours_stream(stream);
-    if stream != 0 {
+    if stream != 0 && !ASKING.load(Ordering::Relaxed) {
         let image = crate::image_base();
         let r = if image != 0 { radio_object(image) } else { 0 };
         let car = r != 0 && radio_on(r);

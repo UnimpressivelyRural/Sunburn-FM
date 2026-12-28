@@ -184,11 +184,7 @@ fn run() {
     let toml = std::fs::read_to_string(crate::our_dir().join("ow_radio.toml")).unwrap_or_default();
     let lufs = toml_num(&toml, "local_files_lufs").filter(|v| (-30.0..=-5.0).contains(v)).unwrap_or(-14.0);
     let loud = crate::loud::Loud::new(toml_bool(&toml, "normalize_local_files").unwrap_or(true), lufs);
-    if let Some(db) = volume_db(&toml) {
-        crate::inject::set_volume_db(db);
-        log(&format!("link: volume_db = {db:+.1}: the station plays {:.1} dB {} than the game's own stations", db.abs(),
-            if db > 0.0 { "louder" } else { "quieter" }));
-    }
+    crate::hud::configure(hud_settings(&toml));
     let mut l = Link { heard: Default::default(), seek: None, asked: None, ticket: 0, deaf_since: None, deaf_step: 0, vol: crate::inject::SpotifyVolume::new(), last_stats: Instant::now(), left_at: None, last_want: false,
                        last_playing: false, mgr: None, next_mgr_try: Instant::now(), ours_playing: false, last_state: String::new(),
                        last_song: (String::new(), String::new()), last_err: String::new(),
@@ -202,7 +198,11 @@ fn run() {
     if l.pause_on_start { l.start_check = Some(Instant::now() + START_CHECK); } else { log("link: pause_on_start = false: Spotify playing outside the game is left alone"); }
     l.continuous = toml_bool(&toml, "continuous_playback").unwrap_or(false);
     if l.continuous { log("link: continuous_playback = true: once the station has played, Spotify plays on (unheard) while you are away from it"); }
-    if toml_bool(&toml, "controller_skip").unwrap_or(true) { crate::pad::start(); } else { log("link: controller_skip = false: no skipping from the controller"); }
+    let skip = toml_bool(&toml, "controller_skip").unwrap_or(true);
+    if !skip { log("link: controller_skip = false: no skipping from the controller"); }
+    crate::pad::set_skipping(skip);
+    let h = hud_settings(&toml);
+    if skip || h.display || h.presets { crate::pad::start(); }
     let world = toml_bool(&toml, "world_radios").unwrap_or(false);
     WORLD_RADIOS.store(world, Ordering::Relaxed);
     log(if world { "link: world_radios = true: radios in the world tuned to the station play Spotify too" }
@@ -213,6 +213,7 @@ fn run() {
             if s != l.last_err { log(&format!("link: media session error: {s}")); l.last_err = s; }
             l.mgr = None; // ask for the manager again
         }
+        crate::hud::set_active(l.last_want);
         // issue #11's diagnostics: after the tick, so a slow look into Spotify never holds up its controls
         // next full tick in 0.25 s (a new song is seen within that), or at once when the player tunes to / away from our
         // station, when a new song's artists are due to be asked for again, or when its cover is due to be read
@@ -426,6 +427,7 @@ impl Link {
         let song = song_text(title, artist, self.all.as_deref());
         if song != self.last_song {
             unsafe { songs::set_song(&song.0, &song.1); }
+            crate::hud::set_song(&song.0, &song.1);
             log(&format!("link: song text -> {} / {}{}", song.0, song.1, if self.all.is_some() { " (all artists)" } else { "" }));
             self.last_song = song;
         }
@@ -971,6 +973,27 @@ fn volume_db(toml: &str) -> Option<f32> {
 /// volume_db's range. The game's stations reach its output at about -23 LUFS (measured 2026-12-10), and loud songs
 /// peak up to about 13 dB above their loudness: from about +10 dB the loudest would reach full scale there.
 const VOLUME_DB: (f64, f64) = (-20.0, 10.0);
+
+/// The track display and volume preset settings; anything not set keeps its default.
+fn hud_settings(toml: &str) -> crate::hud::Settings {
+    let d = crate::hud::Settings::default();
+    let num = |key: &str, or: f32, lo: f64, hi: f64| toml_num(toml, key).map(|v| v.clamp(lo, hi) as f32).unwrap_or(or);
+    crate::hud::Settings {
+        display: toml_bool(toml, "track_display").unwrap_or(d.display),
+        presets: toml_bool(toml, "volume_presets").unwrap_or(d.presets),
+        icons: match toml_value(toml, "button_icons").as_deref().map(|v| v.trim_matches('"')) {
+            Some("playstation") => Some(crate::hud::Controller::PlayStation),
+            Some("xbox") => Some(crate::hud::Controller::Xbox),
+            _ => None,
+        },
+        x: num("display_x", d.x, 0.0, 3000.0),
+        y: num("display_y", d.y, 0.0, 960.0),
+        seconds: num("display_seconds", d.seconds, 1.0, 15.0),
+        base_db: volume_db(toml).unwrap_or(0.0),
+        low_db: num("volume_low_db", d.low_db, -20.0, 0.0),
+        high_db: num("volume_high_db", d.high_db, 0.0, 10.0),
+    }
+}
 
 /// A number setting (`local_files_lufs = -14`); last line wins.
 fn toml_num(toml: &str, key: &str) -> Option<f64> {

@@ -20,7 +20,7 @@
 //! skipped. Tried in-game on a real pad over Bluetooth and USB; `live_dualsense` works for it too. Sony's USB wireless
 //! adaptor (0ba0) is left out: it is listed and sends reports with no pad paired, and would hide a pad in use.
 use crate::log;
-use crate::pad::{B, DPAD_LEFT, X};
+use crate::pad::{B, DPAD_DOWN, DPAD_LEFT, X, Y};
 use std::mem::ManuallyDrop;
 use windows_sys::Win32::Devices::HumanInterfaceDevice::{HidD_FreePreparsedData, HidD_GetPreparsedData, HidP_GetCaps, HIDP_CAPS};
 use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, ERROR_IO_INCOMPLETE, ERROR_IO_PENDING, GENERIC_READ, HANDLE,
@@ -71,7 +71,9 @@ fn buttons(model: Model, bluetooth: bool, report: &[u8]) -> Option<u16> {
     let b = *report.get(at)?;
     let mut x = 0u16;
     if matches!(b & 0x0f, 5..=7) { x |= DPAD_LEFT; } // left, with either diagonal (as XInput sets it)
+    if b & 0x0f == 4 { x |= DPAD_DOWN; }               // straight down only: the wheel is held with left
     if b & 0x40 != 0 { x |= B; }                     // Circle
+    if b & 0x80 != 0 { x |= Y; } // Triangle
     if b & 0x10 != 0 { x |= X; }                     // Square
     Some(x)
 }
@@ -269,10 +271,11 @@ mod tests {
             let read = |b: u8| buttons(DualShock4, bt, &report(len, id, at, b));
             assert_eq!(read(0x08), Some(0));                        // hat centred, nothing pressed
             for hat in [0x05, 0x06, 0x07] { assert_eq!(read(hat), Some(DPAD_LEFT)); }
-            for hat in [0x00, 0x01, 0x02, 0x03, 0x04] { assert_eq!(read(hat), Some(0)); }
+            for hat in [0x00, 0x01, 0x02, 0x03] { assert_eq!(read(hat), Some(0)); }
+            assert_eq!(read(0x04), Some(DPAD_DOWN));
             assert_eq!(read(0x06 | 0x40), Some(DPAD_LEFT | B));     // left + Circle
             assert_eq!(read(0x06 | 0x10), Some(DPAD_LEFT | X));     // left + Square
-            assert_eq!(read(0x08 | 0x20 | 0x80), Some(0));          // Cross and Triangle are not used
+            assert_eq!(read(0x08 | 0x20 | 0x80), Some(Y));          // Triangle; Cross is not used
         }
         assert_eq!(buttons(DualShock4, true, &report(78, 0x31, 9, 0x06)), None);  // a DualSense's report
         assert_eq!(buttons(DualSense, true, &report(78, 0x11, 7, 0x06)), None);   // and the other way round

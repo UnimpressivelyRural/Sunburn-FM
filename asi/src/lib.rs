@@ -38,6 +38,10 @@ pub mod artists;
 pub mod dance;
 pub mod beat;
 pub mod inject;
+pub mod hud;
+pub mod cardlink;
+mod font_data;
+pub mod viz;
 pub mod loud;
 pub mod diag;
 pub mod files;
@@ -83,7 +87,8 @@ pub fn log(msg: &str) {
 
 pub fn our_dir() -> std::path::PathBuf {
     let p = our_path();
-    p.parent().map(|d| d.to_path_buf()).unwrap_or_else(|| std::path::PathBuf::from("."))
+    let dir = p.parent().map(|d| d.to_path_buf()).unwrap_or_else(|| std::path::PathBuf::from("."));
+    match (dir.file_name(), dir.parent()) { (Some(n), Some(up)) if n == ".vise-hot" => up.to_path_buf(), _ => dir }
 }
 
 /// A path as the log shows it, without the player's Windows user name (logs get pasted into public issues): the profile
@@ -369,6 +374,7 @@ fn start_up() -> u32 { unsafe {
     if let Err(e) = inject::install(base) { log(&format!("inject: {e}")); }
     beat::start();
     if let Err(e) = songs::install(base, 0) { log(&format!("songs: {e}; no song names on the wheel")); }
+    cardlink::install(base);
     spotify::start();
     // the player's own stations, only with both hooks in: without them a new one would be a nameless copy of VCRR
     if inject::installed() && songs::name_in() {
@@ -410,6 +416,7 @@ pub unsafe extern "system" fn DllMain(hinst: HINSTANCE, reason: u32, reserved: *
         #[cfg(feature = "dev")] { watch::vi_watch_clear(std::ptr::null()); natlog::vi_natlog_off(std::ptr::null()); }
         if unload { custom::teardown(); }
         songs::teardown();
+        cardlink::teardown();
         inject::teardown();
         #[cfg(feature = "dev")] textlog::vi_textlog_off(std::ptr::null());
         // the clone page stays (never freed, so nothing dangles); the clone stays on the wheel with no row: no name, no icon

@@ -1,4 +1,4 @@
-# VI OpenWorld Radio (beta)
+# VI OpenWorld Radio
 
 Convert in-game radio stations to your unique Spotify playlists. 
 
@@ -6,7 +6,7 @@ Convert in-game radio stations to your unique Spotify playlists.
 
 **This project is largely AI-generated.** See [AI_DISCLOSURE.md](AI_DISCLOSURE.md).
 
-![The Customize tab of the setup app](docs/customize.png)
+![The song card above the vehicle card, in game](docs/song-card-closeup.jpg)
 
 **Download:** [https://github.com/UnimpressivelyRural/VI-OpenWorld-Radio/releases](https://github.com/UnimpressivelyRural/VI-OpenWorld-Radio/releases)
 
@@ -15,6 +15,9 @@ Convert in-game radio stations to your unique Spotify playlists.
 * Put a playlist on any station. Other stations keep the game's own audio.
 * Music plays through the game's audio, so it sounds like it is coming from the radio.
 * Song title and artists on the radio wheel.
+* A "now playing" card with a live visualizer for every music station, styled like the game's own HUD.
+* Three volume levels for every station, changed from the radio wheel.
+* Skip songs with your controller.
 * Stations behave like live radio: time passes while you are away.
 * Your own station names and square logos.
 * A setup app, so you never have to edit a file by hand.
@@ -27,7 +30,8 @@ You need all of these:
 |---|---|
 | Windows 11 | Windows 10 is untested. |
 | The game already running on your PC, **build 1.0.2.1** | This project does not include the game or a way to run it, and cannot help you get either. Use a copy you own. |
-| [VISE](https://github.com/letilav0/VISE) installed in that game | The mod loader. |
+| [VISE](https://github.com/letilav0/VISE) installed in that game | The mod loader. Use the latest release (tested with 1.2.0). |
+| A controller | Needed for the song card, volume levels and skipping. The radio itself works without one. |
 | Spotify **desktop app**, signed in | The web player does not work. |
 | Spotify **Premium** | Needed for the developer app below and for playback control. |
 | Playlists that are **yours** (or that you collaborate on) | Spotify does not let the app read other people's playlists. To use one, copy its songs into a playlist of your own. |
@@ -84,6 +88,9 @@ terms also limit how its audio may be used. Read them; this project has not been
    station's box (Ctrl+V). You can also copy a link from Spotify (right-click a playlist > **Share** >
    **Copy link to playlist**), paste it, then press **Check links**.
 5. **Customize** tab (optional): rename stations (up to 32 characters) or add logos. Logos must be square.
+
+   ![The Customize tab of the setup app](docs/customize.png)
+
 6. Press **Apply**.
 
 **Your own stations (optional).** Under the game's stations, press **+ Create a station**, type a name and paste a
@@ -94,20 +101,68 @@ until you give them a logo on the **Customize** tab. **Remove** takes one away.
 
 Start Spotify, then the game. Get in a car and pick one of your stations. Close the game before changing settings.
 
+## Controls and on-screen display
+
+The song card and the volume levels work on the game's own stations too. Skipping works while one of your stations is
+playing.
+
+| Do this | What happens |
+|---|---|
+| Tap **d-pad down** in a vehicle | A card with the song's title, artist and a visualizer appears with the game's vehicle card, and leaves with it. |
+| Hold **d-pad left** (radio wheel) | The volume level and its buttons appear bottom left. |
+| Hold d-pad left, press **Triangle / Y** | Next volume level: medium, high, low. Your choice is remembered. |
+| Hold d-pad left, press **Circle / B** | Next song. |
+| Hold d-pad left, press **Square / X** | Previous song. |
+
+The song card follows the game's vehicle card:
+
+* Tap d-pad down again and both go away. Holding it (the game's compass) or opening the radio wheel takes both down.
+* It moves up with the vehicle card when an area name or a GPS instruction appears underneath.
+* It shows only in a vehicle with the radio playing a song, so never on foot or during talk radio.
+* It does not appear when the game shows the vehicle card by itself as you get in.
+
+![The radio wheel with the song title, and the volume level bottom left](docs/volume-menu.jpg)
+
+The button symbol follows your controller. If an app makes a PlayStation controller look like an Xbox one, set
+`button_icons = "playstation"`.
+
+Optional settings for `ow_radio.toml`:
+
+```
+track_display = true      # false: no song card
+display_x = 32            # the song card's left edge, on a screen 1080 high
+display_y = 645           # and its top
+display_seconds = 11      # only used if the game's vehicle card cannot be followed
+button_icons = "auto"     # or "playstation", "xbox"
+volume_presets = true
+volume_low_db = -8
+volume_high_db = 6
+controller_skip = true
+```
+
+## Known limitations
+
+* Tested on one PC: Windows 11, a DualShock 4 over Bluetooth, a 1920x1080 screen. DualSense and Xbox controllers
+  and other screen shapes are untested with the on-screen display.
+* The song card and volume levels need a controller. There are no keyboard keys for them.
+* The volume levels are shared: the one you pick applies to your stations and the game's. **High** may distort loud songs
+  on the game's stations.
+
 ## Updating
 
 * **This mod:** download the new release and replace the two files. Your settings stay.
 * **VISE:** the setup app's **Account** tab shows your version and the newest one, with a download link.
 
-The mod does not use any VISE programming interface; VISE only loads it. That makes VISE updates unlikely to break it,
-but a new VISE version cannot be tested before it exists. If something breaks after an update, go back to the previous
-VISE release and open an issue. A different **game** build will not work: the mod detects it and leaves the game alone.
+The radio itself needs VISE only to load it. The on-screen display also uses VISE's plugin interface, so a VISE
+update can affect it. If something breaks after an update, go back to the previous VISE release and open an issue. A
+different **game** build will not work: the mod detects it and leaves the game alone.
 
 ## Troubleshooting
 
 | Problem | Try |
 |---|---|
 | Stations play the game's songs | Check the `.asi` is in `plugins`, that you pressed Apply, and that `ow_radio.log` appeared there. |
+| No song card or volume level | Update VISE and check a controller is connected. You must be in a vehicle with the radio on. |
 | Sign-in fails | The Redirect URI must match exactly. Close anything else using port 8888. |
 | A playlist shows an error | It must be your own or a collaborative playlist. |
 | No sound | Open the Spotify desktop app and play any song once. Allow audio recording if your antivirus asks. |

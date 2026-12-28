@@ -43,7 +43,7 @@ jobs:
           mkdir -p "dist/$NAME"
           cp asi/target/x86_64-pc-windows-gnu/release/ow_radio.dll "dist/$NAME/ow_radio.asi"
           cp gui/target/x86_64-pc-windows-gnu/release/ow_radio_setup.exe "dist/$NAME/"
-          cp README.md LICENSE CREDITS.md AI_DISCLOSURE.md SECURITY.md THIRD_PARTY_LICENSES.txt "dist/$NAME/"
+          cp README.md LICENSE CREDITS.md AI_DISCLOSURE.md SECURITY.md THIRD_PARTY_LICENSES.txt asi/FONT-LICENSE.txt "dist/$NAME/"
           cp "dist/$NAME/ow_radio.asi" "dist/$NAME/ow_radio_setup.exe" dist/
           (cd dist && zip -qr "$NAME.zip" "$NAME" && sha256sum "$NAME.zip" ow_radio.asi ow_radio_setup.exe > SHA256SUMS.txt)
           cat dist/SHA256SUMS.txt
@@ -56,6 +56,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "v$VERSION" --draft --prerelease --target "$GITHUB_SHA" \
+          gh release create "v$VERSION" --draft --target "$GITHUB_SHA" \
             --title "VI OpenWorld Radio v$VERSION" --notes-file docs/release-notes.md \
             dist/*.zip dist/ow_radio.asi dist/ow_radio_setup.exe dist/SHA256SUMS.txt

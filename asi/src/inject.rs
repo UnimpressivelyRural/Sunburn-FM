@@ -90,6 +90,8 @@ static COMP: AtomicU32 = AtomicU32::new(0x3f80_0000);
 static HOLD_UNTIL: AtomicU64 = AtomicU64::new(0);
 /// Output gain (f32 bits), vi_inject_gain.
 static GAIN: AtomicU32 = AtomicU32::new(0x3f80_0000);
+/// GAIN as the last block had it: it moves there over a few blocks (no click when the volume level changes).
+static GAIN_NOW: AtomicU32 = AtomicU32::new(0x3f80_0000);
 /// A local file's loudness gain as applied now (dB, f32 bits), ramping to loud::target_db().
 static NORM_DB: AtomicU32 = AtomicU32::new(0);
 /// Headroom of the carrier song last written over (f32 bits, NaN = none yet), for the log.
@@ -339,19 +341,29 @@ unsafe fn build(blk: &mut [f32; FRAMES * 3]) {
         let step = crate::loud::RAMP_DB_PER_S * FRAMES as f32 / SR as f32;
         let next = if want > cur { (cur + step).min(want) } else { (cur - step).max(want) };
         NORM_DB.store(next.to_bits(), Ordering::Relaxed);
-        let g = f(&GAIN);
-        let g0 = g * 10f32.powf(cur / 20.0);
-        let dg = (g * 10f32.powf(next / 20.0) - g0) / FRAMES as f32;
+        let was = f(&GAIN_NOW);
+        let now = was + (f(&GAIN) - was) * 0.12;
+        GAIN_NOW.store(now.to_bits(), Ordering::Relaxed);
+        let g0 = was * 10f32.powf(cur / 20.0);
+        let dg = (now * 10f32.powf(next / 20.0) - g0) / FRAMES as f32;
         for k in 0..FRAMES {
             let gk = g0 + dg * k as f32;
             let at = ((r as usize + k) & (NFR - 1)) * 2;
             let (l, rr) = (f32::from_bits(RING[at].load(Ordering::Relaxed)) * gk, f32::from_bits(RING[at + 1].load(Ordering::Relaxed)) * gk);
             blk[k] = l; blk[FRAMES + k] = rr; blk[2 * FRAMES + k] = (l + rr) * 0.5;
         }
+        if crate::viz::on() && crate::viz::station() == 0 {
+            // before the volume level and loudness gain, so the bars do not shrink when the music is turned down
+            for k in 0..FRAMES {
+                let at = ((r as usize + k) & (NFR - 1)) * 2;
+                crate::viz::tap((f32::from_bits(RING[at].load(Ordering::Relaxed)) + f32::from_bits(RING[at + 1].load(Ordering::Relaxed))) * 0.5);
+            }
+        }
         r = r.wrapping_add(FRAMES as u32);
         BLOCKS.fetch_add(1, Ordering::Relaxed);
     } else {
         blk.fill(0.0);
+        GAIN_NOW.store(f(&GAIN).to_bits(), Ordering::Relaxed);
         NORM_DB.store(want.to_bits(), Ordering::Relaxed); // nothing playing: no ramp to hear
     }
     R.store(r, Ordering::Relaxed);
@@ -359,6 +371,70 @@ unsafe fn build(blk: &mut [f32; FRAMES * 3]) {
     QUEUED.store(q, Ordering::Relaxed);
     let a = f(&QAVG);
     QAVG.store((a + (q as f32 - a) * 0.005).to_bits(), Ordering::Relaxed);
+}
+
+/// The game station the player hears and the gain (f32 bits) of the volume level chosen for it (hud.rs).
+static THEIRS: AtomicUsize = AtomicUsize::new(0);
+static THEIR_GAIN: AtomicU32 = AtomicU32::new(0x3f80_0000);
+/// THEIR_GAIN as this mixer tick starts and ends with it: it moves over a few blocks, like ours.
+static THEIR_FROM: AtomicU32 = AtomicU32::new(0x3f80_0000);
+static THEIR_TO: AtomicU32 = AtomicU32::new(0x3f80_0000);
+
+pub fn set_theirs(station: usize, db: f32) {
+    THEIRS.store(station, Ordering::Relaxed);
+    THEIR_GAIN.store(10f32.powf(db / 20.0).to_bits(), Ordering::Relaxed);
+}
+
+/// One of the game's stations: the volume level is applied to what its wave player just made, and the card's bars
+/// follow it (from before the level, as with ours).
+unsafe fn theirs(wp: usize) {
+    let vol = THEIRS.load(Ordering::Relaxed);
+    let bars = if crate::viz::on() { crate::viz::station() } else { 0 };
+    let clone = CLONE.load(Ordering::Relaxed);
+    let id = core::ptr::read_unaligned((wp + WP_SOUND_ID) as *const u16);
+    let plays = |st: usize| -> bool {
+        st != 0 && st != clone && id != 0xffff && core::ptr::read_unaligned((st + ST_SOUND_ID) as *const u16) == id
+    };
+    let (turn, show) = (plays(vol), plays(bars));
+    if !turn && !show { return; }
+    let image = IMAGE.load(Ordering::Relaxed);
+    let g = rq(image + G_OUT); if g == 0 { return; }
+    let ob = rq(g + OUT_BUFS); if ob == 0 { return; }
+    let a = rq(image + G_AUDIO); if a == 0 { return; }
+    let tick = rd(a + AUDIO_TICK);
+    let ch = (core::ptr::read_unaligned((wp + WP_CHANNELS) as *const u16) as usize).min(8);
+    let slot = |i: usize| core::ptr::read_unaligned((wp + WP_SLOTS + 2 * i) as *const u16);
+    // one wave player a tick for the bars (two play at once while songs cross over)
+    static SHOWN: AtomicU32 = AtomicU32::new(u32::MAX);
+    if show && SHOWN.swap(tick, Ordering::Relaxed) != tick {
+        let mut mono = [0.0f32; FRAMES];
+        let mut n = 0.0;
+        for i in 0..ch.min(2) {
+            if slot(i) == 0xffff { continue; }
+            let src = (ob + slot(i) as usize * 0x400) as *const f32;
+            for (k, m) in mono.iter_mut().enumerate() { *m += *src.add(k); }
+            n += 1.0;
+        }
+        if n > 0.0 { for m in mono { crate::viz::tap(m / n); } }
+    }
+    if !turn { return; }
+    static MOVED: AtomicU32 = AtomicU32::new(u32::MAX);
+    if MOVED.swap(tick, Ordering::Relaxed) != tick {
+        let was = f32::from_bits(THEIR_TO.load(Ordering::Relaxed));
+        let want = f32::from_bits(THEIR_GAIN.load(Ordering::Relaxed));
+        let next = if (want - was).abs() < 0.002 { want } else { was + (want - was) * 0.12 };
+        THEIR_FROM.store(was.to_bits(), Ordering::Relaxed);
+        THEIR_TO.store(next.to_bits(), Ordering::Relaxed);
+    }
+    let from = f32::from_bits(THEIR_FROM.load(Ordering::Relaxed));
+    let to = f32::from_bits(THEIR_TO.load(Ordering::Relaxed));
+    if from == 1.0 && to == 1.0 { return; }
+    let step = (to - from) / FRAMES as f32;
+    for i in 0..ch {
+        if slot(i) == 0xffff { continue; }
+        let dst = (ob + slot(i) as usize * 0x400) as *mut f32;
+        for k in 0..FRAMES { *dst.add(k) *= from + step * k as f32; }
+    }
 }
 
 unsafe fn replace(wp: usize) {
@@ -441,6 +517,7 @@ unsafe extern "system" fn generate_hook(wp: usize) -> usize {
     let r = orig(wp);
     CALLS.fetch_add(1, Ordering::Relaxed);
     if r & 0xff != 0 {
+        theirs(wp);
         replace(wp);
         #[cfg(feature = "dev")] crate::rec::on_block(IMAGE.load(Ordering::Relaxed), wp);
     }

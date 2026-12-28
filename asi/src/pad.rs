@@ -7,6 +7,7 @@
 //! reports (hidpad.rs). link.rs acts on a press only while the game plays our station. `controller_skip = false` in
 //! ow_radio.toml turns it off. The game sees the buttons too (with the wheel open X and B do nothing there).
 
+use crate::hud::Controller;
 use crate::log;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
@@ -19,7 +20,10 @@ use windows_sys::Win32::System::Threading::WaitForSingleObject;
 use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
 
 // XINPUT_GAMEPAD wButtons (hidpad.rs reports a DualSense or DualShock 4 in the same layout)
+pub(crate) const DPAD_DOWN: u16 = 0x0002;
 pub(crate) const DPAD_LEFT: u16 = 0x0004;
+const DPAD_RIGHT: u16 = 0x0008;
+pub(crate) const Y: u16 = 0x8000;
 pub(crate) const B: u16 = 0x2000;
 pub(crate) const X: u16 = 0x4000;
 /// A press waits this long for link.rs (a busy tick can take a moment); older ones are dropped, never acted on late.
@@ -32,6 +36,9 @@ const SCAN: Duration = Duration::from_secs(2);
 pub enum Skip { Next, Previous }
 
 static STOP: AtomicBool = AtomicBool::new(false);
+/// `controller_skip`: false when the pad is read for the track display alone.
+static SKIPPING: AtomicBool = AtomicBool::new(true);
+pub fn set_skipping(on: bool) { SKIPPING.store(on, Ordering::Relaxed); }
 static THREAD: Mutex<Option<JoinHandle<()>>> = Mutex::new(None);
 static PRESSES: Mutex<Vec<(Instant, Skip)>> = Mutex::new(Vec::new());
 
@@ -117,6 +124,13 @@ fn skips(last: u16, now: u16) -> impl Iterator<Item = Skip> {
 /// Queues the skips a new reading asks for (only while the game window is in front).
 fn note(last: u16, now: u16, front: bool) {
     if !front { return; }
+    // straight down only; a tap asks for the song card, a hold is the game's compass (hud.rs tells them apart)
+    let straight = now & (DPAD_LEFT | DPAD_RIGHT) == 0;
+    if now & !last & DPAD_DOWN != 0 && straight { crate::hud::down_pressed(); }
+    if last & !now & DPAD_DOWN != 0 && straight { crate::hud::down_released(); }
+    // the wheel is held and Triangle / Y pressed: the next volume level (Cross turns the radio off in the game)
+    if now & DPAD_LEFT != 0 && now & !last & Y != 0 { crate::hud::volume_button(); }
+    if !SKIPPING.load(Ordering::Relaxed) { return; }
     let new: Vec<Skip> = skips(last, now).collect();
     if new.is_empty() { return; }
     let mut p = presses();
@@ -137,6 +151,7 @@ fn run() {
     let mut hid_last: Option<u16> = None; // None: the first reading is the baseline
     let mut hid_err = String::new();
     let mut next_scan = Instant::now();
+    let mut hid_held = false;
     while !STOP.load(Ordering::SeqCst) {
         let scan = Instant::now() >= next_scan;
         if scan { next_scan = Instant::now() + SCAN; }
@@ -174,14 +189,21 @@ fn run() {
                     Ok(Some(now)) => {
                         if let Some(prev) = hid_last { note(prev, now, front); }
                         hid_last = Some(now);
+                        hid_held = now & DPAD_LEFT != 0;
                     }
                     Ok(None) => {}
-                    Err(()) => { log(&format!("pad: the {} is gone", h.name())); hid = None; }
+                    Err(()) => { log(&format!("pad: the {} is gone", h.name())); hid = None; hid_held = false; }
                 }
             }
         }
+        // the panel is up for as long as the wheel is held
+        let xbox_held = (0..4).any(|i| connected[i] && last[i] & DPAD_LEFT != 0);
+        if hid.is_none() { hid_held = false; }
+        let kind = if hid.is_some() { Controller::PlayStation } else { Controller::Xbox };
+        crate::hud::wheel(front && (xbox_held || hid_held), kind);
         std::thread::sleep(POLL);
     }
+    crate::hud::wheel(false, Controller::Xbox);
     drop(hid); // cancels its pending read and closes the device before the DLL can be unloaded
     if let Some((module, _)) = xi { unsafe { FreeLibrary(module); } }
 }
