@@ -1,12 +1,14 @@
 # VI OpenWorld Radio
 
+**Fluxer:** S#7776
+
 Convert in-game radio stations to your unique Spotify playlists. 
 
 **Built on [GTA-VI-Spotify-Radio](https://github.com/c4k3ss/GTA-VI-Spotify-Radio) by c4k3ss.** See [CREDITS.md](CREDITS.md).
 
 **This project is largely AI-generated.** See [AI_DISCLOSURE.md](AI_DISCLOSURE.md).
 
-![The song card above the vehicle card, in game](docs/song-card-closeup.jpg)
+![VI OpenWorld Radio: five stations of your own on the radio wheel](docs/cover.jpg)
 
 **Download:** [https://github.com/UnimpressivelyRural/VI-OpenWorld-Radio/releases](https://github.com/UnimpressivelyRural/VI-OpenWorld-Radio/releases)
 
@@ -113,6 +115,8 @@ playing.
 | Hold d-pad left, press **Triangle / Y** | Next volume level: medium, high, low. Your choice is remembered. |
 | Hold d-pad left, press **Circle / B** | Next song. |
 | Hold d-pad left, press **Square / X** | Previous song. |
+
+![The song card above the vehicle card, in game](docs/song-card-closeup.jpg)
 
 The song card follows the game's vehicle card:
 
