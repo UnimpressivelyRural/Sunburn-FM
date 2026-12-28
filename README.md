@@ -2,11 +2,9 @@
 
 Convert in-game radio stations to your unique Spotify playlists. 
 
-**Built on [GTA-VI-Spotify-Radio](https://github.com/c4k3ss/GTA-VI-Spotify-Radio) by c4k3ss.** See [CREDITS.md](CREDITS.md).
-
-**This project is largely AI-generated.** See [AI_DISCLOSURE.md](AI_DISCLOSURE.md).
-
 ![VI OpenWorld Radio: five stations of your own on the radio wheel](docs/cover.jpg)
+
+**Built on [GTA-VI-Spotify-Radio](https://github.com/c4k3ss/GTA-VI-Spotify-Radio) by c4k3ss.** See [CREDITS.md](CREDITS.md).
 
 **Download:** [https://github.com/UnimpressivelyRural/VI-OpenWorld-Radio/releases](https://github.com/UnimpressivelyRural/VI-OpenWorld-Radio/releases)
 
@@ -188,6 +186,8 @@ With [rustup](https://rustup.rs), Python, and `pip install ziglang==0.17.1 cargo
     cd ../gui && cargo zigbuild --release --target x86_64-pc-windows-gnu
 
 The mod is `asi/target/x86_64-pc-windows-gnu/release/ow_radio.dll`; rename it to `ow_radio.asi`.
+
+**This project is largely AI-generated.** See [AI_DISCLOSURE.md](AI_DISCLOSURE.md).
 
 ## Legal
 
