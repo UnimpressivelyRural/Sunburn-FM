@@ -1,3 +1,7 @@
+<p align="center">  
+<img src="docs/icon.png" width="128" alt="VI OpenWorld Radio icon">
+</p>
+
 # VI OpenWorld Radio
 
 portwatch-verify-lqiovcsmvs7f
