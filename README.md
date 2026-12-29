@@ -2,7 +2,7 @@
 
 portwatch-verify-lqiovcsmvs7f
 
-Convert in-game radio stations to your unique Spotify playlists. 
+Create (or replace) in-game radio stations using your own Spotify playlists!
 
 ![VI OpenWorld Radio: five stations of your own on the radio wheel](docs/cover.jpg)
 
