@@ -84,7 +84,7 @@ pub unsafe fn add_station(r: usize, hash: u32) -> Result<usize, String> {
     let ok = rq(tpl) == tpl && rq(tpl + 0x18) == tpl + 0x20 && rq(tpl + 0x190) == tpl + 0x198 && rq(tpl + 0x268) == tpl + 0x270;
     if !ok { return Err("template self pointers do not match the known layout".into()); }
     let count = station_count(r) as usize; let wheel = wheel_count(r) as usize;
-    if !(100..255).contains(&count) || !(20..=30).contains(&wheel) { return Err(format!("unexpected count {count} / wheel {wheel}")); }
+    if !(100..255).contains(&count) || !(20..=60).contains(&wheel) { return Err(format!("unexpected count {count} / wheel {wheel}")); }
     let asset = rq(tpl + ST_ASSET);
     let page = VirtualAlloc(std::ptr::null(), 0x1000, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE) as usize;
     if page == 0 { return Err("VirtualAlloc failed".into()); }

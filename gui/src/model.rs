@@ -307,7 +307,7 @@ mod tests {
         let c = parse(&again.to_text()).0;
         assert_eq!(c.stations.len(), 11);
         assert!(!c.custom.iter().any(|s| s.0 == crate::config_format::NEW_STATIONS[0]));
-        for _ in 0..4 { assert!(again.create().is_some()); }
+        for _ in 0..crate::config_format::MAX_NEW - 1 { assert!(again.create().is_some()); }
         assert!(again.create().is_none());
     }
 
