@@ -1,12 +1,17 @@
-<p align="center">  
-<img src="docs/icon.png" width="128" alt="VI OpenWorld Radio icon">
-</p>
+![Sunburn FM: your playlists, live on the GTA VI radio](docs/banner-animated.gif)
 
-# VI OpenWorld Radio
+# Sunburn FM
 
-Create (or replace) in-game radio stations using your own Spotify playlists!
+Create (or replace) in-game radio stations using your own Spotify playlists! Get out of the car, and the song keeps
+going.
 
-![VI OpenWorld Radio: five stations of your own on the radio wheel](docs/cover.jpg)
+*Formerly VI OpenWorld Radio. Same mod, new name: downloads up to 1.0.1 still carry the old one.*
+
+![Five example stations on the radio wheel](docs/radio-wheel.jpg)
+
+![Driving with the song card showing](docs/in-game.jpg)
+
+*The stations, song and artist in these two pictures are examples, edited into real screenshots. You add your own.*
 
 **Built on [GTA-VI-Spotify-Radio](https://github.com/c4k3ss/GTA-VI-Spotify-Radio) by c4k3ss.** See [CREDITS.md](CREDITS.md).
 
@@ -23,6 +28,8 @@ Create (or replace) in-game radio stations using your own Spotify playlists!
 * Stations behave like live radio: time passes while you are away.
 * Your own station names and square logos.
 * A setup app, so you never have to edit a file by hand.
+
+![Real radio doesn't wait for you: leave the car, and the song is further along when you return](docs/radio-doesnt-wait.png)
 
 ## Before you start
 
@@ -47,7 +54,7 @@ This is for single-player, offline play.
 2. Start the game once, then close it. You should have a `plugins` folder and a `vise.log` file next to the program
    that runs the game.
 
-## Step 2: Download VI OpenWorld Radio
+## Step 2: Download Sunburn FM
 
 1. Go to **Releases** on this page and download `VI-OpenWorld-Radio-<version>.zip`.
 2. Optional but recommended: [check the download](SECURITY.md).
@@ -116,7 +123,9 @@ playing.
 | Hold d-pad left, press **Circle / B** | Next song. |
 | Hold d-pad left, press **Square / X** | Previous song. |
 
-![The song card above the vehicle card, in game](docs/song-card-closeup.jpg)
+![The song card above the vehicle card](docs/song-card.jpg)
+
+*Redrawn from the game with example text.*
 
 The song card follows the game's vehicle card:
 

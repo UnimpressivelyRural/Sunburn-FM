@@ -4,7 +4,7 @@ about: Something does not work
 ---
 **What happened, and what did you expect?**
 
-**VI OpenWorld Radio version:**
+**Sunburn FM version:**
 **VISE version** (Account tab of the setup app):
 **Windows version:**
 **Controller** (and USB or Bluetooth):

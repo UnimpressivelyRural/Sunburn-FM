@@ -2,7 +2,7 @@
 
 ## GTA-VI-Spotify-Radio by c4k3ss
 
-VI OpenWorld Radio is built on [GTA-VI-Spotify-Radio](https://github.com/c4k3ss/GTA-VI-Spotify-Radio) by
+Sunburn FM is built on [GTA-VI-Spotify-Radio](https://github.com/c4k3ss/GTA-VI-Spotify-Radio) by
 **c4k3ss**, MIT license, starting from its commit `8eb1f3b`. The hard part comes from that project: playing Spotify
 through the game's own audio, the hooks into the game, the song text on the radio wheel, the capture of Spotify's sound,
 controller skipping, loudness matching, and the station icon code.
