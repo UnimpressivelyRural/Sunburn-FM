@@ -5,17 +5,18 @@
 //! Sign-in is Authorization Code with PKCE (no client secret); only the refresh token is kept, next to the DLL.
 //! Nothing secret is ever logged.
 use crate::config_format::{parse, Config};
+use crate::history::{self, History, Played};
 use crate::http::Http;
 use crate::log;
 use sha2::{Digest, Sha256};
-use std::collections::VecDeque;
 use std::io::{Read, Write};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 const CONFIG: &str = "ow_radio_stations.txt";
 const TOKEN: &str = "ow_radio_spotify_token.txt";
+const HISTORY: &str = "ow_radio_history.txt";
 const REDIRECT: &str = "http://127.0.0.1:8888/callback";
 const SCOPES: &str = "user-modify-playback-state%20user-read-playback-state%20playlist-read-private";
 const DEFAULT_CONFIG: &str = include_str!("../ow_radio_stations.txt");
@@ -69,7 +70,27 @@ static OUTCOME: Mutex<Option<(u64, Result<String, ()>)>> = Mutex::new(None);
 pub fn ready() -> bool { SIGNED_IN.load(Ordering::SeqCst) }
 /// Ask for a song from `playlist`: `resume`, or else a new one. A newer request replaces one not started yet.
 pub fn request(ticket: u64, playlist: usize, resume: Option<Pick>) {
-    if let Ok(mut r) = REQUEST.lock() { *r = Some((ticket, playlist, resume)); }
+    if let Ok(mut r) = REQUEST.lock() { WANTED.store(ticket, Ordering::SeqCst); *r = Some((ticket, playlist, resume)); }
+}
+/// The player has left: a request still waiting for Spotify is dropped. True = there was one.
+pub fn cancel() -> bool {
+    if WANTED.swap(0, Ordering::SeqCst) == 0 { return false; }
+    if let Ok(mut r) = REQUEST.lock() { *r = None; }
+    ASLEEP.store(0, Ordering::SeqCst);
+    true
+}
+/// The ticket of the request not answered yet, 0 = none.
+static WANTED: AtomicU64 = AtomicU64::new(0);
+/// The ticket Spotify's servers found no app for: paused for a while, the Spotify app drops off their list of devices,
+/// and only playing something on this PC puts it back (link.rs does that).
+static ASLEEP: AtomicU64 = AtomicU64::new(0);
+/// Once for each request that found Spotify asleep.
+pub fn found_asleep(ticket: u64) -> bool { ASLEEP.compare_exchange(ticket, 0, Ordering::SeqCst, Ordering::SeqCst).is_ok() }
+
+/// Songs heard on the stations (playlist, song), for the history.
+static HEARD: Mutex<Vec<(usize, Played)>> = Mutex::new(Vec::new());
+pub fn heard(playlist: usize, uri: &str, name: &str, artist: &str) {
+    if let Ok(mut h) = HEARD.lock() { h.push((playlist, Played { uri: uri.into(), name: name.into(), artist: artist.into() })); }
 }
 pub fn outcome(ticket: u64) -> Option<Result<String, ()>> {
     OUTCOME.lock().ok()?.as_ref().filter(|o| o.0 == ticket).map(|o| o.1.clone())
@@ -88,6 +109,30 @@ pub struct Song { pub uri: String, pub name: String, pub artists: Vec<String>, p
 /// A song and where to start it.
 #[derive(Clone)]
 pub struct Pick { pub song: Song, pub position_ms: u64 }
+impl Song {
+    fn played(&self) -> Played { Played { uri: self.uri.clone(), name: self.name.clone(), artist: self.artists.first().cloned().unwrap_or_default() } }
+}
+
+/// Why a song did not start.
+enum Refused { Asleep, Other(String) }
+/// A song waiting for the Spotify app to be back on Spotify's list of devices.
+struct Waiting { ticket: u64, list: usize, pick: Pick, again: bool, since: Instant, next: Instant }
+const WAKE_EVERY: Duration = Duration::from_millis(1500);
+/// The app was back 11 to 28 s after it was first found missing (logs of 2026-12-27).
+const WAKE_GIVE_UP: Duration = Duration::from_secs(60);
+
+/// The history and its file.
+struct Kept { songs: History, path: std::path::PathBuf }
+impl Kept {
+    fn load() -> Kept {
+        let path = crate::our_dir().join(HISTORY);
+        Kept { songs: History::parse(&std::fs::read_to_string(&path).unwrap_or_default()), path }
+    }
+    fn note(&mut self, playlist: &str, song: Played) {
+        if self.songs.note(playlist, song) { let _ = std::fs::write(&self.path, self.songs.to_text()); }
+    }
+    fn age(&self, playlist: &str, song: &Song) -> Option<usize> { self.songs.age(playlist, &song.played()) }
+}
 
 struct Api { http: Http, client_id: String, refresh: String, access: String, expires: Instant, device: Option<String> }
 
@@ -111,41 +156,59 @@ fn run() {
     SIGNED_IN.store(true, Ordering::SeqCst);
     log("spotify: signed in; genre stations are on");
     let n = cfg.playlists.len();
-    let mut next: Vec<Option<Pick>> = vec![None; n];
-    let mut recent: Vec<VecDeque<String>> = vec![VecDeque::new(); n];
+    // picked ahead, with the song's age in the history at that time
+    let mut next: Vec<Option<(Pick, Option<usize>)>> = vec![None; n];
+    let mut kept = Kept::load();
     let mut retry_at = vec![Instant::now(); n];
     // (title, when to ask next, tries left)
     let mut wanted: Option<(String, Instant, u32)> = None;
+    let mut waiting: Option<Waiting> = None;
     while !quit() {
+        let songs = HEARD.lock().map(|mut h| std::mem::take(&mut *h)).unwrap_or_default();
+        for (i, song) in songs { kept.note(&cfg.playlists[i].1, song); }
         let req = REQUEST.lock().ok().and_then(|mut r| r.take());
         if let Some((ticket, i, resume)) = req {
-            let t0 = Instant::now();
+            waiting = None; // a newer request
+            let (t0, list) = (Instant::now(), &cfg.playlists[i].1);
             // the song the station was on; if Spotify will not take it any more, a new one
-            let resumed = resume.and_then(|p| match api.play(&cfg.playlists[i].1, &p) {
-                Ok(()) => Some(p),
-                Err(e) => { log(&format!("spotify: could not go back to {}: {e}", p.song.name)); None }
+            let resumed = resume.and_then(|p| match api.play(list, &p) {
+                Ok(()) => Some((p, Ok(()))),
+                Err(Refused::Asleep) => Some((p, Err(Refused::Asleep))),
+                Err(Refused::Other(e)) => { log(&format!("spotify: could not go back to {}: {e}", p.song.name)); None }
             });
             let again = resumed.is_some();
             let res = match resumed {
-                Some(p) => Ok(p),
-                None => next[i].take().map(Ok).unwrap_or_else(|| api.pick(&cfg.playlists[i].1, &recent[i]))
-                    .and_then(|p| api.play(&cfg.playlists[i].1, &p).map(|()| p)),
-            };
-            let res = match res {
-                Ok(p) => {
-                    log(&format!("spotify: {} -> {}{} at {} s ({} ms)", cfg.playlists[i].0, if again { "back to " } else { "" },
-                        p.song.name, p.position_ms / 1000, t0.elapsed().as_millis()));
-                    if !again {
-                        recent[i].push_back(p.song.uri.clone());
-                        if recent[i].len() > 30 { recent[i].pop_front(); }
-                    }
-                    let name = p.song.name.clone();
-                    know(p.song);
-                    Ok(name)
+                Some(r) => Ok(r),
+                None => {
+                    // the one picked ahead, unless it has been played since
+                    let ahead = next[i].take().filter(|(p, age)| !history::stale(*age, kept.age(list, &p.song))).map(|(p, _)| p);
+                    ahead.map(Ok).unwrap_or_else(|| api.pick(list, &kept)).map(|p| { let r = api.play(list, &p); (p, r) })
                 }
-                Err(e) => { log(&format!("spotify: could not play from {}: {e}", cfg.playlists[i].0)); Err(()) }
             };
-            if let Ok(mut o) = OUTCOME.lock() { *o = Some((ticket, res)); }
+            match res {
+                Ok((p, Ok(()))) => started(ticket, &cfg.playlists[i], p, again, t0, &mut kept),
+                Ok((pick, Err(Refused::Asleep))) => {
+                    log(&format!("spotify: the Spotify app is not on Spotify's list of devices (paused for a while?); waking it for {}", pick.song.name));
+                    waiting = Some(Waiting { ticket, list: i, pick, again, since: t0, next: Instant::now() + WAKE_EVERY });
+                    if WANTED.load(Ordering::SeqCst) == ticket { ASLEEP.store(ticket, Ordering::SeqCst); }
+                }
+                Ok((_, Err(Refused::Other(e)))) | Err(e) => failed(ticket, &cfg.playlists[i].0, &e),
+            }
+            continue;
+        }
+        if let Some(w) = waiting.take_if(|w| Instant::now() >= w.next || WANTED.load(Ordering::SeqCst) != w.ticket) {
+            // the player left meanwhile: starting it now would play to nobody
+            if WANTED.load(Ordering::SeqCst) != w.ticket { continue; }
+            let list = &cfg.playlists[w.list];
+            match api.play(&list.1, &w.pick) {
+                Ok(()) => {
+                    log(&format!("spotify: the Spotify app is back after {:.1} s", w.since.elapsed().as_secs_f64()));
+                    started(w.ticket, list, w.pick, w.again, w.since, &mut kept);
+                }
+                Err(Refused::Asleep) if w.since.elapsed() < WAKE_GIVE_UP => waiting = Some(Waiting { next: Instant::now() + WAKE_EVERY, ..w }),
+                Err(Refused::Asleep) => failed(w.ticket, &list.0, "the Spotify app did not come back"),
+                Err(Refused::Other(e)) => failed(w.ticket, &list.0, &e),
+            }
             continue;
         }
         if let Some(t) = LOOKUP.lock().ok().and_then(|mut l| l.take()) { wanted = Some((t, Instant::now(), 4)); }
@@ -166,8 +229,8 @@ fn run() {
         }
         // have one song per playlist picked ahead, so a station change is a single request
         if let Some(i) = (0..n).find(|&i| next[i].is_none() && Instant::now() >= retry_at[i] && cfg.stations.iter().any(|s| s.1 == i)) {
-            match api.pick(&cfg.playlists[i].1, &recent[i]) {
-                Ok(p) => next[i] = Some(p),
+            match api.pick(&cfg.playlists[i].1, &kept) {
+                Ok(p) => { let age = kept.age(&cfg.playlists[i].1, &p.song); next[i] = Some((p, age)); }
                 Err(e) => { log(&format!("spotify: reading {}: {e}", cfg.playlists[i].0)); retry_at[i] = Instant::now() + Duration::from_secs(60); }
             }
         }
@@ -175,11 +238,29 @@ fn run() {
     }
 }
 
+/// Spotify took the song: it is the playlist's last one now, and link.rs is told.
+fn started(ticket: u64, list: &(String, String), p: Pick, again: bool, t0: Instant, kept: &mut Kept) {
+    log(&format!("spotify: {} -> {}{} at {} s ({} ms)", list.0, if again { "back to " } else { "" }, p.song.name, p.position_ms / 1000, t0.elapsed().as_millis()));
+    kept.note(&list.1, p.song.played());
+    let name = p.song.name.clone();
+    know(p.song);
+    answer(ticket, Ok(name));
+}
+fn failed(ticket: u64, list: &str, why: &str) {
+    log(&format!("spotify: could not play from {list}: {why}"));
+    answer(ticket, Err(()));
+}
+fn answer(ticket: u64, r: Result<String, ()>) {
+    if let Ok(mut o) = OUTCOME.lock() { *o = Some((ticket, r)); }
+    let _ = WANTED.compare_exchange(ticket, 0, Ordering::SeqCst, Ordering::SeqCst); // not a newer one's
+}
+
 fn random_below(n: u64) -> u64 {
     let mut b = [0u8; 8];
     fill_random(&mut b);
     u64::from_le_bytes(b) % n.max(1)
 }
+fn from_random_point(song: Song) -> Pick { Pick { position_ms: random_below(song.ms.saturating_sub(5000) + 1), song } }
 fn fill_random(b: &mut [u8]) {
     use windows_sys::Win32::Security::Cryptography::{BCryptGenRandom, BCRYPT_USE_SYSTEM_PREFERRED_RNG};
     unsafe { BCryptGenRandom(std::ptr::null_mut(), b.as_mut_ptr(), b.len() as u32, BCRYPT_USE_SYSTEM_PREFERRED_RNG); }
@@ -271,21 +352,32 @@ impl Api {
         serde_json::from_slice(&body).map_err(|e| e.to_string())
     }
 
-    fn pick(&mut self, playlist: &str, recent: &VecDeque<String>) -> Result<Pick, String> {
+    /// A random song of the playlist, not one of those it played last (history.rs says how many).
+    fn pick(&mut self, playlist: &str, kept: &Kept) -> Result<Pick, String> {
+        const PAGE: u64 = 50;
         let base = format!("/v1/playlists/{playlist}/items");
         let total = self.get(&format!("{base}?limit=1&fields=total"))?["total"].as_u64().unwrap_or(0);
         if total == 0 { return Err("the playlist is empty or not readable".into()); }
+        let mut oldest: Option<(usize, Song)> = None;
         for _ in 0..8 {
-            let v = self.get(&format!("{base}?offset={}&limit=1&fields=items(is_local,item(uri,name,duration_ms,type,artists(name)),track(uri,name,duration_ms,type,artists(name)))", random_below(total)))?;
-            let e = &v["items"][0];
-            let t = if e["item"].is_object() { &e["item"] } else { &e["track"] };
-            let (Some(uri), Some(name), Some(ms)) = (t["uri"].as_str(), t["name"].as_str(), t["duration_ms"].as_u64()) else { continue; };
-            // local files cannot be started through the Web API
-            if !uri.starts_with("spotify:track:") || recent.iter().any(|r| r == uri) && total > 30 { continue; }
-            return Ok(Pick { position_ms: random_below(ms.saturating_sub(5000) + 1),
-                song: Song { uri: uri.to_string(), name: name.to_string(), artists: artist_names(t), ms } });
+            // the page a random song is on, then a random one of that page: every song is as likely
+            let at = random_below(total) / PAGE * PAGE;
+            let v = self.get(&format!("{base}?offset={at}&limit={PAGE}&fields=items(is_local,item(uri,name,duration_ms,type,artists(name)),track(uri,name,duration_ms,type,artists(name)))"))?;
+            let mut songs: Vec<Song> = v["items"].as_array().into_iter().flatten().filter_map(|e| {
+                let t = if e["item"].is_object() { &e["item"] } else { &e["track"] };
+                let (uri, name, ms) = (t["uri"].as_str()?, t["name"].as_str()?, t["duration_ms"].as_u64()?);
+                // local files cannot be started through the Web API
+                uri.starts_with("spotify:track:").then(|| Song { uri: uri.to_string(), name: name.to_string(), artists: artist_names(t), ms })
+            }).collect();
+            let ages: Vec<_> = songs.iter().map(|s| kept.age(playlist, s)).collect();
+            if let Some(i) = history::fresh(&ages, history::no_repeat(total), random_below) { return Ok(from_random_point(songs.swap_remove(i))); }
+            // all of them were played lately: the one longest ago, if no other page has better
+            if let Some((i, age)) = ages.iter().enumerate().filter_map(|(i, a)| a.map(|a| (i, a))).max_by_key(|x| x.1) {
+                if oldest.as_ref().map_or(true, |o| age > o.0) { oldest = Some((age, songs.swap_remove(i))); }
+            }
+            if total <= PAGE { break; }
         }
-        Err("no playable song found".into())
+        oldest.map(|(_, s)| from_random_point(s)).ok_or_else(|| "no playable song found".into())
     }
 
     /// This PC's Spotify, so a phone that was last active does not get the music.
@@ -298,20 +390,19 @@ impl Api {
             .and_then(|d| d["id"].as_str()).map(str::to_string);
     }
 
-    fn play(&mut self, playlist: &str, p: &Pick) -> Result<(), String> {
+    fn play(&mut self, playlist: &str, p: &Pick) -> Result<(), Refused> {
         let body = serde_json::json!({ "context_uri": format!("spotify:playlist:{playlist}"),
             "offset": { "uri": p.song.uri }, "position_ms": p.position_ms }).to_string();
         if self.device.is_none() { self.find_device(); }
-        let mut status = 0;
         for attempt in 0..2 {
             let path = match &self.device { Some(d) => format!("/v1/me/player/play?device_id={d}"), None => "/v1/me/player/play".into() };
-            status = self.call("PUT", &path, body.as_bytes())?.0;
+            let status = self.call("PUT", &path, body.as_bytes()).map_err(Refused::Other)?.0;
             if (200..300).contains(&status) { return Ok(()); }
-            if status != 404 || attempt == 1 { break; }
+            if status != 404 { return Err(Refused::Other(format!("HTTP {status}"))); }
             self.device = None;
-            self.find_device();
+            if attempt == 0 { self.find_device(); }
         }
-        Err(format!("HTTP {status}"))
+        Err(Refused::Asleep)
     }
 }
 

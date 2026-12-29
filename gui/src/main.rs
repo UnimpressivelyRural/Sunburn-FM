@@ -5,6 +5,9 @@
 #[path = "../../asi/src/config_format.rs"]
 mod config_format;
 mod diag;
+#[cfg(test)] // the plugin's; its tests run here, on any system
+#[path = "../../asi/src/history.rs"]
+mod history;
 #[cfg(windows)]
 #[path = "../../asi/src/http.rs"]
 mod http;

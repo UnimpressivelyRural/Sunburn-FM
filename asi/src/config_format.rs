@@ -13,15 +13,31 @@ pub const STATIONS: [(&str, u32); 22] = [
     ("Worldwide FM", 0xacbc6409),
 ];
 
-/// Stations the player makes, added to the wheel after the game's: `new1` .. `new5` in the settings.
-pub const MAX_NEW: usize = 5;
-pub const NEW_STATIONS: [u32; MAX_NEW] = [joaat("ow_radio_new1"), joaat("ow_radio_new2"), joaat("ow_radio_new3"),
-    joaat("ow_radio_new4"), joaat("ow_radio_new5")];
+/// Stations the player makes, added to the wheel after the game's: `new1` .. `new20` in the settings.
+pub const MAX_NEW: usize = 20;
+pub const NEW_STATIONS: [u32; MAX_NEW] = [
+    joaat("ow_radio_new1"), joaat("ow_radio_new2"), joaat("ow_radio_new3"), joaat("ow_radio_new4"),
+    joaat("ow_radio_new5"), joaat("ow_radio_new6"), joaat("ow_radio_new7"), joaat("ow_radio_new8"),
+    joaat("ow_radio_new9"), joaat("ow_radio_new10"), joaat("ow_radio_new11"), joaat("ow_radio_new12"),
+    joaat("ow_radio_new13"), joaat("ow_radio_new14"), joaat("ow_radio_new15"), joaat("ow_radio_new16"),
+    joaat("ow_radio_new17"), joaat("ow_radio_new18"), joaat("ow_radio_new19"), joaat("ow_radio_new20"),
+];
 
 /// Which made station has this name hash (0 = new1).
 pub fn new_slot(hash: u32) -> Option<usize> { NEW_STATIONS.iter().position(|h| *h == hash) }
 /// What a made station is called until the player names it.
 pub fn new_name(slot: usize) -> String { format!("My Station {}", slot + 1) }
+
+/// The order key of a station that goes after all the others. The game sorts the wheel by these keys, and gives stations
+/// with the same one no fixed order. `wheel`: the keys of the stations on it, in its order; `all`: every station's, also
+/// those not on the wheel, which the game can add later. None: they do not look like order keys.
+#[allow(dead_code)] // the plugin's; tested from the setup app
+pub fn order_after(wheel: &[u32], all: &[u32]) -> Option<u32> {
+    const LIMIT: u32 = i32::MAX as u32 - 1000; // off the wheel, one over it can stand for "no place"
+    let sorted = wheel.windows(2).all(|w| w[0] <= w[1]) && wheel.first() != wheel.last();
+    if !sorted || wheel.last()? >= &LIMIT { return None; }
+    wheel.iter().chain(all).copied().filter(|k| *k < LIMIT).max().map(|k| k + 1)
+}
 
 /// The game's name hash (Jenkins one-at-a-time, lower case).
 const fn joaat(s: &str) -> u32 {

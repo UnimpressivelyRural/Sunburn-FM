@@ -31,6 +31,7 @@ pub mod songs;
 pub mod spotify;
 pub mod custom;
 pub mod config_format;
+pub mod history;
 pub mod http;
 pub mod silence;
 pub mod link;

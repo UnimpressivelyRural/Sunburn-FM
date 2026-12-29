@@ -39,6 +39,8 @@ static STOP: AtomicBool = AtomicBool::new(false);
 /// After the player leaves our station Spotify plays on (lowered, inaudible) this long before it is paused. Short: the
 /// song moves on unheard meanwhile (30 s skipped half a minute of a song each time the wheel passed the station).
 const GRACE: Duration = Duration::from_secs(5);
+/// Away this long is no hiccup of the game's (it can report our station off for a moment while it plays).
+const LEFT: Duration = Duration::from_secs(1);
 /// Same, for a Spotify handed back playing (pause_on_start = false): shorter, or leaving the car would be GRACE of silence.
 const HANDBACK_GRACE: Duration = Duration::from_secs(2);
 /// Our station on this long with Spotify running but not in Windows' media controls: the log says why it does not play.
@@ -118,6 +120,10 @@ fn timeline_ms(s: &Session, length_ms: u64) -> Option<u64> {
 
 struct Link {
     heard: std::collections::HashMap<usize, Heard>,
+    wanted_at: Instant,      // our station was last on then
+    before: String,          // the title Spotify showed when the station's song was asked for
+    noted: (usize, String),  // the station and title last given to the history
+    expect: Option<(String, Instant)>, // the song Spotify said it would play, until Windows shows one
     seek: Option<PendingSeek>,
     asked: Option<PendingPlay>,
     ticket: u64,
@@ -185,7 +191,7 @@ fn run() {
     let lufs = toml_num(&toml, "local_files_lufs").filter(|v| (-30.0..=-5.0).contains(v)).unwrap_or(-14.0);
     let loud = crate::loud::Loud::new(toml_bool(&toml, "normalize_local_files").unwrap_or(true), lufs);
     crate::hud::configure(hud_settings(&toml));
-    let mut l = Link { heard: Default::default(), seek: None, asked: None, ticket: 0, deaf_since: None, deaf_step: 0, vol: crate::inject::SpotifyVolume::new(), last_stats: Instant::now(), left_at: None, last_want: false,
+    let mut l = Link { heard: Default::default(), wanted_at: Instant::now(), before: String::new(), noted: Default::default(), expect: None, seek: None, asked: None, ticket: 0, deaf_since: None, deaf_step: 0, vol: crate::inject::SpotifyVolume::new(), last_stats: Instant::now(), left_at: None, last_want: false,
                        last_playing: false, mgr: None, next_mgr_try: Instant::now(), ours_playing: false, last_state: String::new(),
                        last_song: (String::new(), String::new()), last_err: String::new(),
                        artists: crate::artists::Artists::new(), raw: (String::new(), String::new(), String::new(), -2), all: None, read_since: None,
@@ -270,11 +276,21 @@ fn random_below(n: u64) -> u64 {
 
 /// A song of the station's playlist was asked for (spotify.rs); unmute once Spotify shows it.
 /// `sent`: beat::now_s when it was asked for; `clean`: Spotify was silent then, so whatever sounds next is the new song.
-struct PendingPlay { ticket: u64, old: String, at: Instant, sent: f64, clean: bool }
+/// `woken`: the Spotify app had to be woken for it then, so the old song plays (muted) until the new one is shown.
+/// `taken`: when Spotify had taken the request, seen after a wake.
+struct PendingPlay { ticket: u64, old: String, at: Instant, sent: f64, clean: bool, woken: Option<Instant>, taken: Option<Instant> }
 /// Longest wait for Spotify to fall silent after pausing it, before asking for the next song.
 const PAUSE_MAX_MS: u64 = 400;
 /// Longest silence while the Web API is asked.
 const API_MAX_MS: u64 = 5000;
+/// Longest silence while a Spotify app that was asleep comes back. After it the next song in Spotify plays, and the
+/// station's own starts as soon as the app is back (spotify.rs goes on asking).
+const WAKE_MAX_MS: u64 = 6000;
+/// Longest wait for Windows to show the new song after a wake.
+const SHOWN_MAX_MS: u64 = 2500;
+
+/// Windows shows a new song a second or two after it starts; after this long it is not going to.
+const EXPECT_FOR: Duration = Duration::from_secs(4);
 
 /// A skip was sent; seek once Spotify shows the new song.
 struct PendingSeek { old: (String, String, String, i32), stamp: i64, at: Instant }
@@ -486,6 +502,7 @@ impl Link {
         let want = (by_radio || by_game) && !crate::close::closing();
         // Lower Spotify only while a started capture can feed the game; errors/restarters restore desktop output.
         let inj = crate::inject::installed() && crate::beat::available();
+        if want { self.wanted_at = Instant::now(); }
         if want { self.left_at = None; } else if self.ours_playing && self.left_at.is_none() { self.left_at = Some(Instant::now()); }
         // just left our station: Spotify plays on, lowered (only through the game; without the hook it would be heard)
         let grace_len = if self.was_playing && !self.pause_on_start { HANDBACK_GRACE } else { GRACE };
@@ -616,14 +633,22 @@ impl Link {
         let station = crate::setup::CLONE.load(Ordering::Relaxed);
         let mut fall_back = false;
         // not listening (radio off, out of the car, one of the game's own stations) long enough that Spotify has been
-        // paused: coming back counts as tuning in, and the song has moved on meanwhile
-        let last = SKIPPED_FOR.load(Ordering::Relaxed);
-        if !want && self.heard.get(&last).is_some_and(|h| h.at.elapsed() > GRACE) { SKIPPED_FOR.store(0, Ordering::Relaxed); }
+        // paused: coming back counts as tuning in, and the song has moved on meanwhile. Also when the song was never
+        // recognised: it would go on from where it was paused, however long ago
+        if !want && self.wanted_at.elapsed() > GRACE { SKIPPED_FOR.store(0, Ordering::Relaxed); }
+        // a request still waiting for Spotify must not start it once the player is gone; coming back asks again
+        if !want && self.wanted_at.elapsed() > LEFT && crate::spotify::cancel() {
+            SKIPPED_FOR.store(0, Ordering::Relaxed);
+            self.asked = None;
+            set_quiet(0);
+        }
         if by_radio && crate::inject::feeding() && station != SKIPPED_FOR.load(Ordering::Relaxed)
             && uptime_ms().saturating_sub(TUNED_AT_MS.load(Ordering::Relaxed)) >= SKIP_SETTLE_MS && want_now() {
             SKIPPED_FOR.store(station, Ordering::Relaxed);
             self.seek = None;
             self.asked = None;
+            self.expect = None;
+            self.before = self.raw.0.clone();
             match crate::spotify::playlist_for(station_hash(station)) {
                 Some(list) if crate::spotify::ready() => {
                     self.ticket += 1;
@@ -648,32 +673,51 @@ impl Link {
                     });
                     if resume.is_none() { self.heard.remove(&station); }
                     crate::spotify::request(self.ticket, list, resume);
-                    self.asked = Some(PendingPlay { ticket: self.ticket, old: self.raw.0.clone(), at, sent, clean });
+                    self.asked = Some(PendingPlay { ticket: self.ticket, old: self.raw.0.clone(), at, sent, clean, woken: None, taken: None });
                 }
                 _ => fall_back = true,
             }
         }
-        if let Some(p) = self.asked.as_ref() {
+        if let Some(p) = self.asked.as_mut().filter(|p| want && crate::spotify::found_asleep(p.ticket)) {
+            // playing something, unheard, is what brings the app back
+            let ok = s.TryPlayAsync()?.join()?;
+            log(&format!("link: Spotify was asleep: playing it, muted, to wake it (accepted: {ok})"));
+            (p.woken, p.clean) = (Some(Instant::now()), false);
+            set_quiet(WAKE_MAX_MS);
+        }
+        if let Some(p) = self.asked.as_mut() {
             match crate::spotify::outcome(p.ticket) {
                 Some(Err(())) => { self.asked = None; fall_back = by_radio; if !fall_back { set_quiet(0); } }
                 Some(Ok(name)) => {
-                    let timed_out = p.at.elapsed() >= Duration::from_millis(API_MAX_MS);
+                    if p.woken.is_some() && p.taken.is_none() { p.taken = Some(Instant::now()); set_quiet(SHOWN_MAX_MS + 500); }
+                    let timed_out = match p.taken {
+                        Some(t) => t.elapsed() >= Duration::from_millis(SHOWN_MAX_MS),
+                        None => p.at.elapsed() >= Duration::from_millis(API_MAX_MS),
+                    };
                     // by ear if the old song was stopped first; else (or if the new one starts on silence) by its title
                     let heard = p.clean && crate::beat::heard_since(p.sent);
                     let shown = !heard && {
                         let now = s.TryGetMediaPropertiesAsync()?.join()?.Title()?.to_string();
-                        let is_new = (now == name && (p.old != name || p.at.elapsed() >= Duration::from_millis(600))) || now != p.old;
+                        let is_new = (now == name && (p.old != name || p.at.elapsed() >= Duration::from_millis(600))) || (now != p.old && p.woken.is_none());
                         is_new && (!p.clean || p.at.elapsed() >= Duration::from_millis(2500))
                     };
                     if heard || shown || timed_out {
                         log(&format!("link: new song {} {} ms after asking ({} ms after tuning)",
                             if heard { "heard" } else if shown { "shown" } else { "not seen" }, p.at.elapsed().as_millis(),
                             uptime_ms().saturating_sub(TUNED_AT_MS.load(Ordering::Relaxed))));
+                        self.expect = Some((name, Instant::now()));
                         self.asked = None;
                         set_quiet(if heard { 60 } else { 200 });
                     }
                 }
-                None => if p.at.elapsed() >= Duration::from_millis(API_MAX_MS) { self.asked = None; set_quiet(0); }
+                // no answer yet: the next song, not the one Spotify was paused on. A late answer still changes it
+                None => {
+                    let over = match p.woken {
+                        Some(t) => t.elapsed() >= Duration::from_millis(WAKE_MAX_MS),
+                        None => p.at.elapsed() >= Duration::from_millis(API_MAX_MS),
+                    };
+                    if over { self.asked = None; fall_back = by_radio; if !fall_back { set_quiet(0); } }
+                }
             }
         }
         if fall_back {
@@ -778,9 +822,22 @@ impl Link {
             if self.all.is_none() {
                 if let Some(s) = &song { self.all = Some(s.artists.clone()); self.read_since = None; }
             }
+            // Spotify took a song and plays another one: said, it would explain a station that repeats itself
+            if let Some((name, at)) = self.expect.take() {
+                if title == name || !want { }
+                else if at.elapsed() < EXPECT_FOR { self.expect = Some((name, at)); }
+                else { log(&format!("link: asked for {name}, but Spotify plays {title}")); }
+            }
             // remember where this station's song is, for coming back to it (only while it is really heard)
             if want && playing && self.asked.is_none() && self.seek.is_none() && !crate::inject::QUIET.load(Ordering::Relaxed)
                 && station == SKIPPED_FOR.load(Ordering::Relaxed) {
+                // and what it was, so it is not picked again soon: also a song that followed by itself
+                if (self.noted.0 != station || self.noted.1 != title) && (song.is_some() || title != self.before) {
+                    if let Some(list) = crate::spotify::playlist_for(station_hash(station)) {
+                        crate::spotify::heard(list, song.as_ref().map_or("", |t| t.uri.as_str()), &title, &artist);
+                    }
+                    self.noted = (station, title.clone());
+                }
                 if let Some((song, pos_ms)) = song.and_then(|t| timeline_ms(&s, t.ms).map(|p| (t, p))) {
                     let (name, length) = (song.name.clone(), song.ms);
                     if self.heard.insert(station, Heard { song, pos_ms, at: Instant::now() }).map_or(true, |h| h.song.name != name) {
