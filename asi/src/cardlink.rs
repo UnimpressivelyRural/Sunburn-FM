@@ -134,7 +134,7 @@ const O_PARENT: usize = 0x70;
 const VT_STACK: usize = 0x631ad00;
 const O_TOP: usize = 0x124;
 const O_HEIGHT: usize = 0x09c;
-/// The stack's top with the vehicle card alone in it: where the song card's own position (ow_radio.toml) belongs.
+/// The stack's top with the vehicle card alone in it: where the song card's own position (sfm_radio.toml) belongs.
 pub const TOP_ALONE: f32 = 1525.7;
 const UI_HIGH: f32 = 2160.0;
 

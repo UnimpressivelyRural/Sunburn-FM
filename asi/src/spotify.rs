@@ -14,12 +14,12 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-const CONFIG: &str = "ow_radio_stations.txt";
-const TOKEN: &str = "ow_radio_spotify_token.txt";
-const HISTORY: &str = "ow_radio_history.txt";
+const CONFIG: &str = "sfm_radio_stations.txt";
+const TOKEN: &str = "sfm_radio_spotify_token.txt";
+const HISTORY: &str = "sfm_radio_history.txt";
 const REDIRECT: &str = "http://127.0.0.1:8888/callback";
 const SCOPES: &str = "user-modify-playback-state%20user-read-playback-state%20playlist-read-private";
-const DEFAULT_CONFIG: &str = include_str!("../ow_radio_stations.txt");
+const DEFAULT_CONFIG: &str = include_str!("../sfm_radio_stations.txt");
 
 fn config() -> &'static Config {
     static C: OnceLock<Config> = OnceLock::new();

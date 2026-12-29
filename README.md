@@ -5,7 +5,8 @@
 Create (or replace) in-game radio stations using your own Spotify playlists! Get out of the car, and the song keeps
 going.
 
-*Formerly VI OpenWorld Radio. Same mod, new name: downloads up to 1.0.1 still carry the old one.*
+*Formerly VI OpenWorld Radio. Same mod, new name. Already using it?
+[Follow this once to update](#updating-from-vi-openworld-radio-101-or-earlier): your settings and Spotify sign-in carry over.*
 
 ![Five example stations on the radio wheel](docs/radio-wheel.jpg)
 
@@ -62,10 +63,10 @@ This is for single-player, offline play.
 1. Go to **Releases** on this page and download `Sunburn-FM-<version>.zip` (`VI-OpenWorld-Radio` up to 1.0.1).
 2. Optional but recommended: [check the download](SECURITY.md).
 3. Right-click the zip, choose **Extract All**.
-4. Copy `ow_radio.asi` and `ow_radio_setup.exe` into the `plugins` folder from Step 1.
+4. Copy `sfm_radio.asi` and `sfm_radio_setup.exe` into the `plugins` folder from Step 1.
 
-If you used beta 1 or 2, delete `vi_radio_allstations.asi` and `vi_radio_setup.exe` from `plugins`, so that only one
-copy of the mod is loaded. Your settings carry over.
+If you already use the mod under its old name, follow
+[Updating from VI OpenWorld Radio](#updating-from-vi-openworld-radio-101-or-earlier) instead.
 
 Windows may say it protected your PC, because the app is not code-signed. If you have checked the download and trust
 it, choose **More info > Run anyway**.
@@ -93,7 +94,7 @@ terms also limit how its audio may be used. Read them; this project has not been
 
 1. Open the Spotify desktop app. Go to **Settings > Playback**, turn **Normalize volume** on and set the volume
    level to **Normal**. **This is required for even volume:** without it, some songs play much louder than others.
-2. Run `ow_radio_setup.exe` from the `plugins` folder.
+2. Run `sfm_radio_setup.exe` from the `plugins` folder.
 3. **Account** tab: check that **Mod folder** is your `plugins` folder. Paste your Client ID and press
    **Sign in with Spotify**. Approve in the browser.
 4. **Stations** tab: your playlists are listed on the right. Click one to copy its link, then paste it into a
@@ -142,7 +143,7 @@ The song card follows the game's vehicle card:
 The button symbol follows your controller. If an app makes a PlayStation controller look like an Xbox one, set
 `button_icons = "playstation"`.
 
-Optional settings for `ow_radio.toml`:
+Optional settings for `sfm_radio.toml`:
 
 ```
 track_display = true      # false: no song card
@@ -164,9 +165,30 @@ controller_skip = true
 * The volume levels are shared: the one you pick applies to your stations and the game's. **High** may distort loud songs
   on the game's stations.
 
+## Updating from VI OpenWorld Radio (1.0.1 or earlier)
+
+You do this once, because the files have new names: `ow_radio` became `sfm_radio`. Your stations, names, logos and
+Spotify sign-in are copied for you. **Do not delete the old files until step 4.**
+
+1. Close the game and the old setup app.
+2. Copy `sfm_radio.asi` and `sfm_radio_setup.exe` from the new download into the same `plugins` folder as the old files.
+3. Run `sfm_radio_setup.exe`. It copies your settings as it opens. Check that your stations are there and that it says
+   **Spotify connected** at the top right. You do not need to sign in again.
+4. Close the setup app and delete everything in `plugins` that starts with `ow_radio`: `ow_radio.asi`,
+   `ow_radio_setup.exe`, the `ow_radio` text files and the `ow_radio_logos` folder. The old `.asi` has to go, or the
+   game may load it instead of the new one.
+5. Start the game.
+
+**Coming from beta 1 or 2?** The steps are the same. The files to delete are `vi_radio_allstations.asi`,
+`vi_radio_setup.exe` and `vi_radio_stations.txt`. Other `vi_radio` files may belong to GTA-VI-Spotify-Radio, so leave
+them if you use that mod.
+
+**Stations missing?** If the old files are still there, close the setup app, delete `sfm_radio_stations.txt` and
+open the setup app again. It then copies your settings again.
+
 ## Updating
 
-* **This mod:** download the new release and replace the two files. Your settings stay.
+* **This mod:** close the game, download the new release and replace the two files. Your settings stay.
 * **VISE:** the setup app's **Account** tab shows your version and the newest one, with a download link.
 
 The radio itself needs VISE only to load it. The on-screen display also uses VISE's plugin interface, so a VISE
@@ -177,7 +199,7 @@ different **game** build will not work: the mod detects it and leaves the game a
 
 | Problem | Try |
 |---|---|
-| Stations play the game's songs | Check the `.asi` is in `plugins`, that you pressed Apply, and that `ow_radio.log` appeared there. |
+| Stations play the game's songs | Check the `.asi` is in `plugins`, that you pressed Apply, and that `sfm_radio.log` appeared there. |
 | No song card or volume level | Update VISE and check a controller is connected. You must be in a vehicle with the radio on. |
 | Sign-in fails | The Redirect URI must match exactly. Close anything else using port 8888. |
 | A playlist shows an error | It must be your own or a collaborative playlist. |
@@ -186,12 +208,12 @@ different **game** build will not work: the mod detects it and leaves the game a
 | Spotify stays quiet after a crash | Raise Spotify in the Windows volume mixer, or start the game once more. |
 | Crash after adding a name or logo | Press **Reset** on that station, then **Apply**. |
 
-**Reporting a bug:** open an issue with `ow_radio.log`, your VISE version, and what you did. Look through the log first,
-and **never attach `ow_radio_spotify_token.txt`**.
+**Reporting a bug:** open an issue with `sfm_radio.log`, your VISE version, and what you did. Look through the log first,
+and **never attach `sfm_radio_spotify_token.txt`**.
 
 ## Uninstall
 
-Delete `ow_radio.asi`, `ow_radio_setup.exe`, the `ow_radio*` files and `ow_radio_logos` from `plugins`.
+Delete `sfm_radio.asi`, `sfm_radio_setup.exe`, the `sfm_radio*` files and `sfm_radio_logos` from `plugins`.
 Remove the app's access at <https://www.spotify.com/account/apps/>.
 
 ## Building it yourself
@@ -201,7 +223,7 @@ With [rustup](https://rustup.rs), Python, and `pip install ziglang==0.17.1 cargo
     cd asi && cargo zigbuild --release --target x86_64-pc-windows-gnu
     cd ../gui && cargo zigbuild --release --target x86_64-pc-windows-gnu
 
-The mod is `asi/target/x86_64-pc-windows-gnu/release/ow_radio.dll`; rename it to `ow_radio.asi`.
+The mod is `asi/target/x86_64-pc-windows-gnu/release/sfm_radio.dll`; rename it to `sfm_radio.asi`.
 
 **This project is largely AI-generated.** See [AI_DISCLOSURE.md](AI_DISCLOSURE.md).
 

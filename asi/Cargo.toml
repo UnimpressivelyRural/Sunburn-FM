@@ -1,5 +1,5 @@
 [package]
-name = "ow_radio"
+name = "sfm_radio"
 version = "1.1.0"
 edition = "2021"
 description = "Sunburn FM: Spotify playlists on the in-game radio stations"
