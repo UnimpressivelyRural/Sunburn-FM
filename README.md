@@ -4,8 +4,6 @@
 
 # VI OpenWorld Radio
 
-portwatch-verify-lqiovcsmvs7f
-
 Create (or replace) in-game radio stations using your own Spotify playlists!
 
 ![VI OpenWorld Radio: five stations of your own on the radio wheel](docs/cover.jpg)
