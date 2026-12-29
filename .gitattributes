@@ -2,3 +2,5 @@
 *.png binary
 *.jpg binary
 *.a8 binary
+*.gif binary
+*.ttf binary

@@ -44,6 +44,7 @@ jobs:
           cp asi/target/x86_64-pc-windows-gnu/release/ow_radio.dll "dist/$NAME/ow_radio.asi"
           cp gui/target/x86_64-pc-windows-gnu/release/ow_radio_setup.exe "dist/$NAME/"
           cp README.md LICENSE CREDITS.md AI_DISCLOSURE.md SECURITY.md THIRD_PARTY_LICENSES.txt asi/FONT-LICENSE.txt "dist/$NAME/"
+          cp gui/assets/Barlow-LICENSE.txt gui/assets/SairaCondensed-LICENSE.txt "dist/$NAME/"
           cp "dist/$NAME/ow_radio.asi" "dist/$NAME/ow_radio_setup.exe" dist/
           (cd dist && zip -qr "$NAME.zip" "$NAME" && sha256sum "$NAME.zip" ow_radio.asi ow_radio_setup.exe > SHA256SUMS.txt)
           cat dist/SHA256SUMS.txt

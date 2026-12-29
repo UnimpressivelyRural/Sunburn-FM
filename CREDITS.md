@@ -22,4 +22,8 @@ c4k3ss does not maintain or endorse this project. Please report problems here, n
   stations, learned from ViceRadio by Ember-ReD, are used to keep added stations together.
 * [Barlow Condensed](https://github.com/jpt/barlow) by The Barlow Project Authors: the on-screen font, under the SIL Open
   Font License ([asi/FONT-LICENSE.txt](asi/FONT-LICENSE.txt), `FONT-LICENSE.txt` in the download).
+* [Barlow](https://github.com/jpt/barlow) by The Barlow Project Authors and [Saira Condensed](https://github.com/Omnibus-Type/Saira)
+  by The Saira Project Authors: the setup app's fonts, under the SIL Open Font License ([Barlow](gui/assets/Barlow-LICENSE.txt),
+  [Saira Condensed](gui/assets/SairaCondensed-LICENSE.txt), both also in the download). The name in the pictures is set in
+  [Dela Gothic One](https://github.com/syakuzen/DelaGothic), under the same license.
 * Rust libraries: see [THIRD_PARTY_LICENSES.txt](THIRD_PARTY_LICENSES.txt).
