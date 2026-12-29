@@ -1,6 +1,6 @@
 // New in VI OpenWorld Radio, written by an AI (Claude).
 
-//! VI OpenWorld Radio Setup: choose which stations play which Spotify playlist. Writes ow_radio_stations.txt next to the plugin.
+//! Sunburn FM Setup: choose which stations play which Spotify playlist. Writes ow_radio_stations.txt next to the plugin.
 #![windows_subsystem = "windows"]
 #[path = "../../asi/src/config_format.rs"]
 mod config_format;
@@ -434,7 +434,7 @@ impl App {
         let at = bar.left_center() + egui::vec2(18.0, 0.0);
         for shift in [egui::vec2(1.5, 1.5), egui::vec2(0.0, 0.0)] {
             let color = if shift.x > 0.0 { Color32::from_black_alpha(140) } else { Color32::WHITE };
-            ui.painter().text(at + shift, egui::Align2::LEFT_CENTER, "VI OPENWORLD RADIO", font.clone(), color);
+            ui.painter().text(at + shift, egui::Align2::LEFT_CENTER, "SUNBURN FM", font.clone(), color);
         }
         ui.add_space(6.0);
         ui.horizontal(|ui| {
@@ -532,7 +532,7 @@ impl eframe::App for App {
         }
         egui::CentralPanel::default().frame(egui::Frame::new().fill(theme::BG).inner_margin(14.0)).show(ui, |ui| {
             if !has_plugin(&self.dir) {
-                ui.colored_label(BAD, "No VI OpenWorld Radio .asi in the mod folder. Set your plugins folder on the Account tab.");
+                ui.colored_label(BAD, "No Sunburn FM .asi in the mod folder. Set your plugins folder on the Account tab.");
             }
             if self.dir.join("vi_radio_allstations.asi").is_file() {
                 ui.colored_label(BAD, "Delete vi_radio_allstations.asi (from beta 1 or 2) from your plugins folder, or it may load instead.");
@@ -549,8 +549,8 @@ impl eframe::App for App {
 fn main() -> eframe::Result {
     diag::start();
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_inner_size([1200.0, 780.0]).with_min_inner_size([1080.0, 460.0]).with_title("VI OpenWorld Radio Setup"),
+        viewport: egui::ViewportBuilder::default().with_inner_size([1200.0, 780.0]).with_min_inner_size([1080.0, 460.0]).with_title("Sunburn FM Setup"),
         ..Default::default()
     };
-    eframe::run_native("VI OpenWorld Radio Setup", options, Box::new(|cc| Ok(Box::new(App::new(cc)))))
+    eframe::run_native("Sunburn FM Setup", options, Box::new(|cc| Ok(Box::new(App::new(cc)))))
 }

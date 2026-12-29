@@ -15,6 +15,6 @@ pub fn note(text: &str) {
 
 pub fn start() {
     if let Some(path) = path() { let _ = std::fs::remove_file(path); }
-    note(concat!("VI OpenWorld Radio Setup ", env!("CARGO_PKG_VERSION")));
+    note(concat!("Sunburn FM Setup ", env!("CARGO_PKG_VERSION")));
     std::panic::set_hook(Box::new(|p| note(&format!("panic: {p}"))));
 }
