@@ -13,11 +13,11 @@ fn row_of(hash: u32) -> Option<usize> { STATIONS.iter().position(|s| s.1 == hash
 fn key_of(i: usize) -> String { if i < N { STATIONS[i].0.to_string() } else { format!("new{}", i - N + 1) } }
 
 const HEADER: &str = "\
-# VI OpenWorld Radio settings
+# Sunburn FM settings
 #
 # Lines starting with # are comments and are ignored by the mod.
 # Close the game before editing. Changes take effect the next time it starts.
-# VI OpenWorld Radio Setup rewrites this file when you press Apply: your settings are kept,
+# Sunburn FM Setup rewrites this file when you press Apply: your settings are kept,
 # but comments you added yourself are not.
 
 # ---- Spotify app ----
@@ -49,7 +49,7 @@ const CUSTOM_HELP: &str = "
 # Works for any station, with or without a playlist. Delete a line to get the game's own back.
 ";
 const OFF_HELP: &str = "
-# ---- Remembered links (only used by VI OpenWorld Radio Setup) ----
+# ---- Remembered links (only used by Sunburn FM Setup) ----
 # The mod ignores this section. When you switch a station off in the app, its link
 # is kept here so the app can fill it in again. To switch one on by hand, give its
 # link a line under Playlists and put that NAME on the station's line. You can

@@ -13,7 +13,7 @@ machines, from the source in this repository. Nobody's personal PC is involved. 
 A SHA-256 hash is a fingerprint of a file. Change one byte and the fingerprint changes. Each release has a
 `SHA256SUMS.txt`. In PowerShell, in your download folder:
 
-    Get-FileHash .\VI-OpenWorld-Radio-*.zip -Algorithm SHA256
+    Get-FileHash .\Sunburn-FM-*.zip -Algorithm SHA256
 
 Compare the result with the line for that file in `SHA256SUMS.txt` (capital or small letters do not matter). A match
 means you have the file that was published. It does **not** say the file is harmless.

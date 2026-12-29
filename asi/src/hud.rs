@@ -331,9 +331,9 @@ pub unsafe extern "system" fn vise_plugin_init(host: *const Host, info: *mut Plu
     out.size = std::mem::size_of::<PluginInfo>() as u32;
     out.abi_major = ABI_MAJOR;
     out.abi_minor = h.abi_minor.min(ABI_MINOR);
-    out.name = str_view("VI OpenWorld Radio");
+    out.name = str_view("Sunburn FM");
     out.version = str_view(env!("CARGO_PKG_VERSION"));
-    out.author = str_view("VI OpenWorld Radio");
+    out.author = str_view("Sunburn FM");
     let (Some(register), Some(invoke)) = (h.register_tick, h.invoke_native) else {
         log("hud: this VISE has no script ticks or native calls: no track display");
         return 0;

@@ -39,7 +39,7 @@ jobs:
         run: |
           VERSION=$(grep -m1 '^version' asi/Cargo.toml | cut -d'"' -f2)
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
-          NAME="VI-OpenWorld-Radio-v$VERSION"
+          NAME="Sunburn-FM-v$VERSION"
           mkdir -p "dist/$NAME"
           cp asi/target/x86_64-pc-windows-gnu/release/ow_radio.dll "dist/$NAME/ow_radio.asi"
           cp gui/target/x86_64-pc-windows-gnu/release/ow_radio_setup.exe "dist/$NAME/"
@@ -57,5 +57,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "v$VERSION" --draft --target "$GITHUB_SHA" \
-            --title "VI OpenWorld Radio v$VERSION" --notes-file docs/release-notes.md \
+            --title "Sunburn FM v$VERSION" --notes-file docs/release-notes.md \
             dist/*.zip dist/ow_radio.asi dist/ow_radio_setup.exe dist/SHA256SUMS.txt

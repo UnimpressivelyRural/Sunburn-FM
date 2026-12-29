@@ -56,7 +56,7 @@ This is for single-player, offline play.
 
 ## Step 2: Download Sunburn FM
 
-1. Go to **Releases** on this page and download `VI-OpenWorld-Radio-<version>.zip`.
+1. Go to **Releases** on this page and download `Sunburn-FM-<version>.zip` (`VI-OpenWorld-Radio` up to 1.0.1).
 2. Optional but recommended: [check the download](SECURITY.md).
 3. Right-click the zip, choose **Extract All**.
 4. Copy `ow_radio.asi` and `ow_radio_setup.exe` into the `plugins` folder from Step 1.
