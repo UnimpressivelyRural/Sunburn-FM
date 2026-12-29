@@ -32,6 +32,8 @@ pub(crate) const ROW_SCAN_SHA256: [u8; 32] = [
 /// The text key the scan gives a hash with no row.
 pub(crate) const NO_TEXT: u32 = 0xa4cb4487;
 const ROW_SIZE: usize = 0x18;
+/// u32 in a station's asset record: its place on the wheel.
+const ASSET_ORDER: usize = 0xc;
 
 pub static CLONE: AtomicUsize = AtomicUsize::new(0);
 /// The template station (VCRR) the clone was made from.
@@ -112,6 +114,15 @@ pub unsafe fn add_station(r: usize, hash: u32) -> Result<usize, String> {
     wd(page + AS_OFF + 0x38, 0); wd(page + AS_OFF + 0x14, 0xffffffff); a[0x18..0x40].fill(0);
     wd(page + AS_OFF + 0x2c, 0xffffffff); // no stereo submix effect (0 is not "none"; matters once the station plays, item 3)
     log(&format!("clone page {page:#x} from template wheel[{ti}] {tpl:#x} (asset {alen:#x} bytes)"));
+    // The game sorts the wheel by the asset's order key. With VCRR's own, copied, our stations and VCRR were equal to it,
+    // and VCRR could land in between them (seen with 7 stations and more). VISE's docs/ui/radio.md describes the key.
+    let keys = |n: usize| (0..n).map(|i| station_at(r, i)).filter(|&s| s != 0).map(|s| rq(s + ST_ASSET)).filter(|&a| a != 0)
+        .map(|a| rd(a + ASSET_ORDER)).collect::<Vec<u32>>();
+    let on_wheel = keys(wheel);
+    match crate::config_format::order_after(&on_wheel, &keys(count)) {
+        Some(key) => { wd(page + AS_OFF + ASSET_ORDER, key); log(&format!("order key {key} (VCRR has {})", rd(asset + ASSET_ORDER))); }
+        None => log(&format!("the wheel's order keys are not as expected, VCRR's kept: {on_wheel:?}")),
+    }
     // list insert: list[count] = list[wheel]; count+1; list[wheel] = clone; wheel+1; changed
     let l = r + O_LIST;
     wq(l + 8 * count, rq(l + 8 * wheel)); wd(r + O_COUNT, (count + 1) as u32);

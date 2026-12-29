@@ -28,6 +28,17 @@ pub fn new_slot(hash: u32) -> Option<usize> { NEW_STATIONS.iter().position(|h| *
 /// What a made station is called until the player names it.
 pub fn new_name(slot: usize) -> String { format!("My Station {}", slot + 1) }
 
+/// The order key of a station that goes after all the others. The game sorts the wheel by these keys, and gives stations
+/// with the same one no fixed order. `wheel`: the keys of the stations on it, in its order; `all`: every station's, also
+/// those not on the wheel, which the game can add later. None: they do not look like order keys.
+#[allow(dead_code)] // the plugin's; tested from the setup app
+pub fn order_after(wheel: &[u32], all: &[u32]) -> Option<u32> {
+    const LIMIT: u32 = i32::MAX as u32 - 1000; // off the wheel, one over it can stand for "no place"
+    let sorted = wheel.windows(2).all(|w| w[0] <= w[1]) && wheel.first() != wheel.last();
+    if !sorted || wheel.last()? >= &LIMIT { return None; }
+    wheel.iter().chain(all).copied().filter(|k| *k < LIMIT).max().map(|k| k + 1)
+}
+
 /// The game's name hash (Jenkins one-at-a-time, lower case).
 const fn joaat(s: &str) -> u32 {
     let (b, mut h, mut i) = (s.as_bytes(), 0u32, 0);

@@ -250,6 +250,20 @@ mod tests {
     }
 
     #[test]
+    fn made_stations_go_after_the_games_in_their_own_order() {
+        use crate::config_format::order_after;
+        let (mut wheel, hidden) = (vec![10, 20, 30, 40], vec![35, 90, u32::MAX]);
+        for _ in 0..MAX_NEW {
+            let all: Vec<u32> = wheel.iter().chain(&hidden).copied().collect();
+            let key = order_after(&wheel, &all).unwrap();
+            assert!(all.iter().all(|k| *k < key || *k == u32::MAX)); // no other station has it, so nothing lands in between
+            wheel.push(key);
+        }
+        // anything else than keys in order: left alone
+        for odd in [vec![], vec![5], vec![7, 7, 7], vec![3, 1, 2], vec![1, u32::MAX]] { assert_eq!(order_after(&odd, &odd), None, "{odd:?}"); }
+    }
+
+    #[test]
     fn names_and_logos_reach_the_plugin() {
         let mut m = Model::load(SAMPLE);
         m.rows[3].name = "  Night = Drive  ".into();
