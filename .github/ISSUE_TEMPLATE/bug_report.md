@@ -10,4 +10,4 @@ about: Something does not work
 **Controller** (and USB or Bluetooth):
 **Screen resolution:**
 
-**Attach `ow_radio.log`.** Never attach `ow_radio_spotify_token.txt`.
+**Attach `sfm_radio.log`.** Never attach `sfm_radio_spotify_token.txt`.

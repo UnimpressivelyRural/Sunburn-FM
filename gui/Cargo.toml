@@ -1,5 +1,5 @@
 [package]
-name = "ow_radio_setup"
+name = "sfm_radio_setup"
 version = "1.1.0"
 edition = "2021"
 license = "MIT"

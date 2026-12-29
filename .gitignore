@@ -2,11 +2,13 @@
 target/
 dist/
 # your own settings, sign-in and logs: never publish these
-ow_radio_spotify_token.txt
-ow_radio*.log
-ow_radio_state.json
-ow_radio_spotify_volume.txt
-ow_radio_spotify_devices.txt
-ow_radio_loudness.txt
-ow_radio_history.txt
-ow_radio_logos/
+sfm_radio_spotify_token.txt
+sfm_radio*.log
+sfm_radio_state.json
+sfm_radio_spotify_volume.txt
+sfm_radio_spotify_devices.txt
+sfm_radio_loudness.txt
+sfm_radio_history.txt
+sfm_radio_logos/
+# the same, under the names used up to 1.0.1
+ow_radio*

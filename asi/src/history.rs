@@ -1,7 +1,7 @@
 // New in VI OpenWorld Radio, written by an AI (Claude).
 
 //! The songs each playlist played last, so a station never starts the same one twice running and does not come back to
-//! one it played a moment ago. Kept in ow_radio_history.txt, so a new game does not start over either.
+//! one it played a moment ago. Kept in sfm_radio_history.txt, so a new game does not start over either.
 //! Only the rules are here (the setup app's tests run them on any system); spotify.rs asks Spotify and keeps the file.
 use std::collections::VecDeque;
 

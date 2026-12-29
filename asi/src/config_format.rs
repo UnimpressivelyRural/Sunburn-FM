@@ -1,6 +1,6 @@
 // New in VI OpenWorld Radio, written by an AI (Claude).
 
-//! The format of ow_radio_stations.txt, shared by the plugin and the setup app (gui/).
+//! The format of sfm_radio_stations.txt, shared by the plugin and the setup app (gui/).
 
 /// The game's stations by the name hash it gives them (read from a 1.0.2.1 wheel, 2026-12-24).
 pub const STATIONS: [(&str, u32); 22] = [
@@ -14,6 +14,7 @@ pub const STATIONS: [(&str, u32); 22] = [
 ];
 
 /// Stations the player makes, added to the wheel after the game's: `new1` .. `new20` in the settings.
+/// The game knows them by these hashes, so the words in them keep the mod's older name.
 pub const MAX_NEW: usize = 20;
 pub const NEW_STATIONS: [u32; MAX_NEW] = [
     joaat("ow_radio_new1"), joaat("ow_radio_new2"), joaat("ow_radio_new3"), joaat("ow_radio_new4"),
@@ -132,16 +133,34 @@ pub fn live_position(pos: u64, away: u64, length: u64) -> Option<u64> {
     (now.saturating_add(3000) < length).then_some(now)
 }
 
-/// Beta 1 and 2 used file names shared with GTA-VI-Spotify-Radio. Copies this mod's files to their new names, once.
-/// Only when our old settings file is there (the other mod never writes one). Old files are left for that mod.
+/// The files were called `ow_radio...` up to version 1.0.1, and `vi_radio...` in beta 1 and 2. Copies the player's settings,
+/// sign-in and logos to the names used now, once. The old files stay where they are, for the player to delete.
 pub fn adopt_old_files(dir: &std::path::Path) {
-    const OLD: &str = "vi_radio_stations.txt";
-    const NEW: &str = "ow_radio_stations.txt";
-    if dir.join(NEW).exists() || !dir.join(OLD).exists() { return; }
-    // the settings last: if a copy fails, the next start tries again
-    for suffix in ["_spotify_token.txt", "_spotify_volume.txt", "_spotify_devices.txt", "_loudness.txt"] {
-        let (old, new) = (dir.join(format!("vi_radio{suffix}")), dir.join(format!("ow_radio{suffix}")));
-        if old.exists() && !new.exists() && std::fs::copy(old, new).is_err() { return; }
+    let new = |suffix: &str| dir.join(format!("sfm_radio{suffix}"));
+    if new("_stations.txt").exists() { return; }
+    // GTA-VI-Spotify-Radio shares the oldest names, but never writes a stations file
+    let Some(before) = ["ow_radio", "vi_radio"].into_iter().find(|b| dir.join(format!("{b}_stations.txt")).exists()) else { return };
+    let old = |suffix: &str| dir.join(format!("{before}{suffix}"));
+    let ours: &[&str] = if before == "ow_radio" { &[".toml", "_history.txt", "_volume.txt"] } else { &[] };
+    for suffix in ["_spotify_token.txt", "_spotify_volume.txt", "_spotify_devices.txt", "_loudness.txt"].iter().chain(ours) {
+        let (from, to) = (old(suffix), new(suffix));
+        if from.exists() && !to.exists() && std::fs::copy(from, to).is_err() { return; }
     }
-    let _ = std::fs::copy(dir.join(OLD), dir.join(NEW));
+    let logos = old("_logos");
+    if logos.is_dir() {
+        let to = new("_logos");
+        if std::fs::create_dir_all(&to).is_err() { return; }
+        let Ok(pictures) = std::fs::read_dir(&logos) else { return };
+        for from in pictures.flatten().map(|p| p.path()).filter(|p| p.is_file()) {
+            let Some(name) = from.file_name() else { continue };
+            if !to.join(name).exists() && std::fs::copy(&from, to.join(name)).is_err() { return; }
+        }
+    }
+    // the settings last, under a passing name first: if anything fails, the next start tries again
+    let Ok(text) = std::fs::read_to_string(old("_stations.txt")) else { return };
+    let text: String = text.split_inclusive('\n').map(|line| {
+        if line.trim_start().starts_with("logo.") { line.replacen("ow_radio_logos", "sfm_radio_logos", 1) } else { line.to_string() }
+    }).collect();
+    let passing = new("_stations.txt.tmp");
+    if std::fs::write(&passing, text).is_ok() { let _ = std::fs::rename(&passing, new("_stations.txt")); }
 }

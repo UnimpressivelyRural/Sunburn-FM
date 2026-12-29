@@ -99,9 +99,9 @@ fn with<T>(f: impl FnOnce(&mut State) -> T) -> T {
         presses: Vec::new(), down: None, controller: Controller::Xbox, held_since: None, opened: false, asked: false, card: None }))
 }
 
-const LEVEL_FILE: &str = "ow_radio_volume.txt";
+const LEVEL_FILE: &str = "sfm_radio_volume.txt";
 
-/// link.rs, at start: the settings from ow_radio.toml; the volume level last chosen is put back.
+/// link.rs, at start: the settings from sfm_radio.toml; the volume level last chosen is put back.
 pub fn configure(settings: Settings) {
     let level = std::fs::read_to_string(crate::our_dir().join(LEVEL_FILE)).ok()
         .and_then(|t| Level::from_name(&t)).filter(|_| settings.presets).unwrap_or(Level::Medium);

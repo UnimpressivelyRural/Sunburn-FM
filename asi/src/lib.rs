@@ -1,10 +1,10 @@
 // From GTA-VI-Spotify-Radio by c4k3ss (MIT): https://github.com/c4k3ss/GTA-VI-Spotify-Radio
 // Modified for VI OpenWorld Radio by an AI (Claude).
 
-//! ow_radio: in-process GTA VI (Xbox build 1.0.2.1 on a PC runtime) Spotify radio station: station clone + wheel row +
+//! sfm_radio: in-process GTA VI (Xbox build 1.0.2.1 on a PC runtime) Spotify radio station: station clone + wheel row +
 //! name + music detour (setup.rs), custom wheel icon or album cover (icon.rs, art.rs), song text (songs.rs), Spotify link
 //! (link.rs), in-car dancing (dance.rs), Spotify's audio through the game (inject.rs).
-//! A plain DLL: ow_radio.asi for any .asi loader (larp's Larp\mods\, VISE's plugins\, ViceASI), ow_radio.dll in
+//! A plain DLL: sfm_radio.asi for any .asi loader (larp's Larp\mods\, VISE's plugins\, ViceASI), sfm_radio.dll in
 //! Larp\mods\ as before, or into a running game by tools/inject.py load. It finds the game by its code, not by what the
 //! runtime calls it, and at start-up waits (reads only) until the game has everything it patches.
 #![allow(clippy::missing_safety_doc)]
@@ -71,14 +71,14 @@ fn nap(secs: u64) -> bool {
 }
 static IMAGE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 static mut OUR_MODULE: HMODULE = std::ptr::null_mut();
-/// This copy owns the game patches (named mutex per process: a second ow_radio.dll, e.g. inject.py load next to the
+/// This copy owns the game patches (named mutex per process: a second sfm_radio.dll, e.g. inject.py load next to the
 /// Larp\mods copy, stays idle and must not tear anything down on unload)
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 static mut INSTANCE: HANDLE = std::ptr::null_mut();
 
-/// Log file next to the DLL: ow_radio.log (append).
+/// Log file next to the DLL: sfm_radio.log (append).
 pub fn log(msg: &str) {
-    let path = our_dir().join("ow_radio.log");
+    let path = our_dir().join("sfm_radio.log");
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
         let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
         // one write per line: two threads' lines do not mix (writeln! writes in pieces; the file is opened to append)
@@ -318,7 +318,8 @@ fn start_up() -> u32 { unsafe {
     let name: Vec<u16> = format!("Local\\vi_radio_{}", std::process::id()).encode_utf16().chain(Some(0)).collect();
     let h = CreateMutexW(std::ptr::null(), 0, name.as_ptr());
     if h.is_null() || GetLastError() == ERROR_ALREADY_EXISTS {
-        log("another radio mod of this family (this one, or GTA-VI-Spotify-Radio) is already active; this one stays idle");
+        log("another radio mod of this family (this one, or GTA-VI-Spotify-Radio) is already active; this one stays idle. \
+              If ow_radio.asi (this mod's old name) is still in the folder, delete it");
         if !h.is_null() { CloseHandle(h); }
         RUNNING.store(false, Ordering::SeqCst);
         return 1;
