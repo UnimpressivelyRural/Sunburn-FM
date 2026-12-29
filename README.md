@@ -16,7 +16,7 @@ going.
 
 **Built on [GTA-VI-Spotify-Radio](https://github.com/c4k3ss/GTA-VI-Spotify-Radio) by c4k3ss.** See [CREDITS.md](CREDITS.md).
 
-**Download:** [https://github.com/UnimpressivelyRural/VI-OpenWorld-Radio/releases](https://github.com/UnimpressivelyRural/VI-OpenWorld-Radio/releases)
+**Download:** [https://github.com/UnimpressivelyRural/Sunburn-FM/releases](https://github.com/UnimpressivelyRural/Sunburn-FM/releases)
 
 ## Features
 

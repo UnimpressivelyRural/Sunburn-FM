@@ -23,7 +23,7 @@ means you have the file that was published. It does **not** say the file is harm
 GitHub signs a record that a file was built by this repository's workflow. With the
 [GitHub CLI](https://cli.github.com/) installed:
 
-    gh attestation verify <downloaded file> --repo OWNER/VI-OpenWorld-Radio
+    gh attestation verify <downloaded file> --repo OWNER/Sunburn-FM
 
 Replace `OWNER` with the account name in this page's address.
 
