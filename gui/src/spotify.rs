@@ -203,7 +203,7 @@ mod windows_side {
                 let req = String::from_utf8_lossy(&buf[..n]).into_owned();
                 let ours = query(&req, "state") == Some(state.as_str());
                 let code = query(&req, "code").filter(|_| ours).map(str::to_string);
-                let text = if code.is_some() { "Signed in. You can close this tab and go back to VI OpenWorld Radio Setup." } else { "Sign-in not completed." };
+                let text = if code.is_some() { "Signed in. You can close this tab and go back to Sunburn FM Setup." } else { "Sign-in not completed." };
                 let _ = write!(c, "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{text}", text.len());
                 if let Some(code) = code { break code; }
                 if ours && query(&req, "error").is_some() { return Err("access was declined".into()); }

@@ -27,7 +27,7 @@ for (name, version), p in sorted(packages.items()):
             text = open(f, encoding="utf-8", errors="replace").read().replace("\r\n", "\n").strip()
             texts.setdefault(text, []).append(f"{name} {version} ({os.path.basename(f)})")
 with open(os.path.join(root, "THIRD_PARTY_LICENSES.txt"), "w", encoding="utf-8", newline="\n") as out:
-    out.write("Libraries built into VI OpenWorld Radio\n\n" + "\n".join(listing) + "\n")
+    out.write("Libraries built into Sunburn FM\n\n" + "\n".join(listing) + "\n")
     for text, users in texts.items():
         out.write("\n" + "=" * 78 + "\n" + "\n".join(users) + "\n" + "=" * 78 + "\n" + text + "\n")
 print(len(packages), "libraries")

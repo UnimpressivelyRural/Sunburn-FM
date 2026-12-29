@@ -1,6 +1,6 @@
 // New in VI OpenWorld Radio, written by an AI (Claude).
 
-//! VI OpenWorld Radio Setup: choose which stations play which Spotify playlist. Writes ow_radio_stations.txt next to the plugin.
+//! Sunburn FM Setup: choose which stations play which Spotify playlist. Writes ow_radio_stations.txt next to the plugin.
 #![windows_subsystem = "windows"]
 #[path = "../../asi/src/config_format.rs"]
 mod config_format;
@@ -59,6 +59,7 @@ struct App {
     all_stations: bool,                              // Customize lists every station
     pictures: HashMap<usize, image::RgbaImage>,      // picked, saved at Apply
     previews: HashMap<usize, Option<egui::TextureHandle>>,
+    art: Option<theme::Art>,
 }
 
 fn start_folder() -> PathBuf {
@@ -82,7 +83,7 @@ impl App {
         let (cover_out, cover_in) = std::sync::mpsc::channel();
         let mut app = App { folder: dir.display().to_string(), dir: PathBuf::new(), model: Model::load(""), saved: String::new(), ask, answers,
             sign_in: SignIn::No, sign_in_error: String::new(), playlists: HashMap::new(), mine: None, mine_asked: false, filter: String::new(), covers: HashMap::new(), cover_in, cover_out, copied: String::new(), status: (String::new(), GOOD),
-            tab: Tab::Stations, all_stations: false, vise_installed: vise::Installed::Missing, vise_latest: None, vise_asked: None, pictures: HashMap::new(), previews: HashMap::new() };
+            tab: Tab::Stations, all_stations: false, vise_installed: vise::Installed::Missing, vise_latest: None, vise_asked: None, pictures: HashMap::new(), previews: HashMap::new(), art: theme::Art::load(&cc.egui_ctx) };
         app.open(dir);
         app.check_vise(&cc.egui_ctx);
         if app.sign_in == SignIn::No || !has_plugin(&app.dir) { app.tab = Tab::Account; }
@@ -193,7 +194,7 @@ impl App {
     fn customize(&mut self, ui: &mut egui::Ui) {
         ui.label("Give stations your own name and logo. Leave a name empty, or press Reset, to keep the game's.");
         ui.label(RichText::new("Logos must be square (same width and height). They are resized, never cropped. You can also drag one onto a station's row.").weak());
-        ui.checkbox(&mut self.all_stations, "Show all stations, not only the ones with your playlists");
+        theme::tick(ui, &mut self.all_stations, "Show all stations, not only the ones with your playlists");
         ui.add_space(6.0);
         let shown: Vec<usize> = (0..ALL).filter(|&i| {
             let r = &self.model.rows[i];
@@ -212,7 +213,7 @@ impl App {
                 match &preview {
                     Some(t) => { egui::Image::new(t).paint_at(ui, rect); }
                     None => {
-                        ui.painter().rect_filled(rect, 8.0, theme::DEEP);
+                        ui.painter().rect_filled(rect, 8.0, theme::LEAF);
                         ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, "game", egui::FontId::proportional(12.0), theme::DIM);
                     }
                 }
@@ -220,7 +221,7 @@ impl App {
                 ui.label(station);
                 let hint = if i < N { STATIONS[i].0.to_string() } else { config_format::new_name(i - N) };
                 let name = &mut self.model.rows[i].name;
-                ui.add_sized([250.0, 24.0], egui::TextEdit::singleline(name).hint_text(hint).char_limit(NAME_MAX_CHARS));
+                ui.add_sized([250.0, 26.0], egui::TextEdit::singleline(name).hint_text(hint).char_limit(NAME_MAX_CHARS));
                 let row = ui.horizontal(|ui| {
                     #[cfg(windows)]
                     if ui.button("Choose logo...").clicked() {
@@ -259,7 +260,7 @@ impl App {
     }
 
     fn vise_section(&mut self, ui: &mut egui::Ui) {
-        ui.heading("VISE (mod loader)");
+        ui.label(theme::title("VISE (mod loader)"));
         match &self.vise_installed {
             vise::Installed::Version(v) => ui.label(format!("Installed: {}", vise::show(*v))),
             vise::Installed::Unnumbered => ui.label("Installed, but its version number could not be read. Compare with the latest release below."),
@@ -267,11 +268,11 @@ impl App {
         };
         match &self.vise_latest {
             None => { ui.label("Latest release: checking..."); }
-            Some(Err(e)) => { ui.colored_label(theme::GOLD, format!("Latest release: could not check ({e}).")); }
+            Some(Err(e)) => { ui.colored_label(theme::YELLOW, format!("Latest release: could not check ({e}).")); }
             Some(Ok(l)) => { ui.label(format!("Latest release: {}", vise::show(*l))); }
         }
         if self.vise_behind().is_some() {
-            ui.colored_label(theme::GOLD, "A newer VISE is available. Close the game before updating it.");
+            ui.colored_label(theme::YELLOW, "A newer VISE is available. Close the game before updating it.");
         } else if matches!((&self.vise_installed, &self.vise_latest), (vise::Installed::Version(_), Some(Ok(_)))) {
             ui.colored_label(GOOD, "Your VISE is up to date.");
         }
@@ -289,7 +290,7 @@ impl App {
             if ui.button("Open").clicked() { let d = PathBuf::from(self.folder.trim().trim_matches('"')); self.open(d); }
         });
         ui.add_space(12.0);
-        ui.heading("Spotify account");
+        ui.label(theme::title("Spotify account"));
         egui::CollapsingHeader::new("How to get a Client ID (one time)").show(ui, |ui| {
             ui.label("1. Open the Spotify developer dashboard and create an app.");
             ui.hyperlink("https://developer.spotify.com/dashboard");
@@ -303,7 +304,7 @@ impl App {
             ui.add(egui::TextEdit::singleline(&mut self.model.client_id).desired_width(300.0));
             let ready = !self.model.client_id.trim().is_empty() && self.sign_in != SignIn::Working;
             let label = if matches!(self.sign_in, SignIn::Yes | SignIn::Saved) { "Sign in again" } else { "Sign in with Spotify" };
-            if ui.add_enabled(ready, egui::Button::new(label)).clicked() {
+            if theme::step_button(ui, label, ready).clicked() {
                 self.sign_in = SignIn::Working;
                 self.sign_in_error.clear();
                 let _ = self.ask.send(spotify::Ask::SignIn { dir: self.dir.clone(), client_id: self.model.client_id.trim().to_string() });
@@ -333,11 +334,11 @@ impl App {
         egui::Grid::new("stations").num_columns(4).spacing([10.0, 6.0]).striped(true).show(ui, |ui| {
             for i in 0..ALL {
                 let row = &mut self.model.rows[i];
-                if i < N { ui.checkbox(&mut row.on, STATIONS[i].0); }
+                if i < N { theme::tick(ui, &mut row.on, STATIONS[i].0); }
                 else if row.made {
-                    ui.add_sized([150.0, 20.0], egui::TextEdit::singleline(&mut row.name).hint_text("Station name").char_limit(NAME_MAX_CHARS));
+                    ui.add_sized([150.0, 26.0], egui::TextEdit::singleline(&mut row.name).hint_text("Station name").char_limit(NAME_MAX_CHARS));
                 } else { continue; }
-                let edit = ui.add_sized([330.0, 20.0], egui::TextEdit::singleline(&mut row.link).hint_text("paste a playlist link here"));
+                let edit = ui.add_sized([330.0, 26.0], egui::TextEdit::singleline(&mut row.link).hint_text("paste a playlist link here"));
                 if edit.changed() && playlist_id(&row.link).is_some() { row.on = true; recheck = true; }
                 match playlist_id(&row.link).map(|id| self.playlists.get(&id)) {
                     Some(Some(Ok((name, total)))) => { ui.colored_label(GOOD, format!("{} ({total} songs)", shortened(name, 24))); }
@@ -358,7 +359,7 @@ impl App {
         }
         ui.add_space(8.0);
         let room = (N..ALL).any(|i| !self.model.rows[i].made);
-        if ui.add_enabled(room, egui::Button::new("+ Create a station")).clicked() { self.model.create(); }
+        if theme::step_button(ui, "+ Create a station", room).clicked() { self.model.create(); }
         let note = if room { "Adds a new station to the wheel. Give it a logo on the Customize tab." } else { "That is the most stations you can create." };
         ui.label(RichText::new(note).weak());
         if recheck { self.check(); }
@@ -378,7 +379,7 @@ impl App {
     /// The player's playlists, beside the stations: a click copies the playlist's link.
     fn playlists_column(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
-            ui.label(RichText::new("Your playlists").size(18.0).strong());
+            ui.label(theme::title("Your playlists"));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui.add_enabled(self.sign_in == SignIn::Yes, egui::Button::new("Refresh")).clicked() { self.list(); }
             });
@@ -416,7 +417,7 @@ impl App {
                 let strong = ui.visuals().strong_text_color();
                 painter.text(text.left_top(), egui::Align2::LEFT_TOP, shortened(&p.name, 30), egui::FontId::proportional(14.0), strong);
                 painter.text(text.left_top() + egui::vec2(0.0, 21.0), egui::Align2::LEFT_TOP, format!("{} songs", p.songs),
-                    egui::FontId::proportional(12.0), ui.visuals().weak_text_color());
+                    egui::FontId::proportional(12.0), if row.hovered() { strong } else { ui.visuals().weak_text_color() });
                 if row.clicked() { clicked = Some((*p).clone()); }
             }
         });
@@ -428,56 +429,46 @@ impl App {
     }
 
     fn header(&mut self, ui: &mut egui::Ui) {
-        let (bar, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 56.0), egui::Sense::hover());
-        theme::gradient(ui.painter(), bar);
-        let font = egui::FontId::proportional(28.0);
-        let at = bar.left_center() + egui::vec2(18.0, 0.0);
-        for shift in [egui::vec2(1.5, 1.5), egui::vec2(0.0, 0.0)] {
-            let color = if shift.x > 0.0 { Color32::from_black_alpha(140) } else { Color32::WHITE };
-            ui.painter().text(at + shift, egui::Align2::LEFT_CENTER, "VI OPENWORLD RADIO", font.clone(), color);
-        }
-        ui.add_space(6.0);
+        let (bar, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), theme::HEAD), egui::Sense::hover());
+        theme::poster(ui, bar, self.art.as_ref());
+        ui.add_space(4.0);
+        let mut needle = 0.0;
         ui.horizontal(|ui| {
             ui.add_space(12.0);
             for (tab, label) in [(Tab::Stations, "Stations"), (Tab::Customize, "Customize"), (Tab::Account, "Account")] {
                 let on = self.tab == tab;
-                let text = RichText::new(label).size(17.0).color(if on { theme::TEXT } else { theme::DIM });
-                let r = ui.add(egui::Button::new(text).frame(false).min_size(egui::vec2(100.0, 28.0)));
+                let text = RichText::new(label).font(theme::narrow(21.0)).color(if on { theme::YELLOW } else { theme::TEXT });
+                let r = ui.add(egui::Button::new(text).frame(false).min_size(egui::vec2(100.0, 30.0)));
                 if r.clicked() { self.tab = tab; }
-                if on {
-                    let line = egui::Rect::from_min_max(r.rect.left_bottom(), r.rect.right_bottom() + egui::vec2(0.0, 3.0));
-                    theme::gradient(ui.painter(), line);
-                }
+                if self.tab == tab { needle = r.rect.center().x; }
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.add_space(12.0);
                 let (text, color) = match self.sign_in {
                     SignIn::Yes => ("Spotify connected", GOOD),
                     SignIn::Saved => ("Checking sign-in", theme::DIM),
-                    SignIn::Working => ("Waiting for Spotify", theme::GOLD),
+                    SignIn::Working => ("Waiting for Spotify", theme::YELLOW),
                     SignIn::No => ("Not signed in", BAD),
                 };
                 ui.label(RichText::new(text).color(color));
                 if self.vise_behind().is_some() {
                     ui.add_space(14.0);
-                    let note = egui::Button::new(RichText::new("VISE update available").color(theme::GOLD)).frame(false);
+                    let note = egui::Button::new(RichText::new("VISE update available").color(theme::YELLOW)).frame(false);
                     if ui.add(note).clicked() { self.tab = Tab::Account; }
                 }
             });
         });
-        ui.add_space(6.0);
+        let (scale, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 13.0), egui::Sense::hover());
+        let at = ui.ctx().animate_value_with_time(egui::Id::unique("needle"), needle, 0.18);
+        theme::dial(ui, scale, at);
     }
 
     fn footer(&mut self, ui: &mut egui::Ui) {
         ui.add_space(8.0);
         ui.horizontal(|ui| {
             ui.add_space(12.0);
-            let (rect, r) = ui.allocate_exact_size(egui::vec2(150.0, 38.0), egui::Sense::click());
-            theme::gradient(ui.painter(), rect);
-            if r.hovered() { ui.painter().rect_stroke(rect, 0.0, egui::Stroke::new(2.0, Color32::WHITE), egui::StrokeKind::Outside); }
-            ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, "Apply", egui::FontId::proportional(20.0), Color32::BLACK);
-            if r.clicked() { self.apply(); }
-            if self.unsaved() { ui.label(RichText::new("Unsaved changes").color(theme::GOLD)); }
+            if theme::main_button(ui, "Apply").clicked() { self.apply(); }
+            if self.unsaved() { ui.label(RichText::new("Unsaved changes").color(theme::YELLOW)); }
             ui.add(egui::Label::new(RichText::new(&self.status.0).color(self.status.1)).wrap());
         });
         ui.add_space(8.0);
@@ -532,7 +523,7 @@ impl eframe::App for App {
         }
         egui::CentralPanel::default().frame(egui::Frame::new().fill(theme::BG).inner_margin(14.0)).show(ui, |ui| {
             if !has_plugin(&self.dir) {
-                ui.colored_label(BAD, "No VI OpenWorld Radio .asi in the mod folder. Set your plugins folder on the Account tab.");
+                ui.colored_label(BAD, "No Sunburn FM .asi in the mod folder. Set your plugins folder on the Account tab.");
             }
             if self.dir.join("vi_radio_allstations.asi").is_file() {
                 ui.colored_label(BAD, "Delete vi_radio_allstations.asi (from beta 1 or 2) from your plugins folder, or it may load instead.");
@@ -549,8 +540,9 @@ impl eframe::App for App {
 fn main() -> eframe::Result {
     diag::start();
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_inner_size([1200.0, 780.0]).with_min_inner_size([1080.0, 460.0]).with_title("VI OpenWorld Radio Setup"),
+        viewport: egui::ViewportBuilder::default().with_inner_size([1200.0, 780.0]).with_min_inner_size([1080.0, 460.0]).with_title("Sunburn FM Setup")
+            .with_icon(theme::window_icon()),
         ..Default::default()
     };
-    eframe::run_native("VI OpenWorld Radio Setup", options, Box::new(|cc| Ok(Box::new(App::new(cc)))))
+    eframe::run_native("Sunburn FM Setup", options, Box::new(|cc| Ok(Box::new(App::new(cc)))))
 }

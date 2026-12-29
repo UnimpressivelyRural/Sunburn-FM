@@ -1,7 +1,7 @@
 # AI disclosure
 
 **This project is largely AI-generated.** An AI agent (Claude, by Anthropic) did the programming work that turned the
-original project into VI OpenWorld Radio:
+original project into Sunburn FM:
 
 * the code for every change listed in [CREDITS.md](CREDITS.md), including the whole setup app
 * the tests and the build and release workflow

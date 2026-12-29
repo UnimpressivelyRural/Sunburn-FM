@@ -1,8 +1,8 @@
 [package]
 name = "ow_radio"
-version = "1.0.1"
+version = "1.1.0"
 edition = "2021"
-description = "VI OpenWorld Radio: Spotify playlists on the in-game radio stations"
+description = "Sunburn FM: Spotify playlists on the in-game radio stations"
 license = "MIT"
 
 [features]

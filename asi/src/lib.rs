@@ -313,7 +313,7 @@ unsafe extern "system" fn main_thread(_: *mut core::ffi::c_void) -> u32 {
 fn start_up() -> u32 { unsafe {
     // before anything reads or writes a file
     let adopt = || config_format::adopt_old_files(&our_dir());
-    log(&format!("VI OpenWorld Radio {} loaded from {}", env!("CARGO_PKG_VERSION"), log_path(&our_dir())));
+    log(&format!("Sunburn FM {} loaded from {}", env!("CARGO_PKG_VERSION"), log_path(&our_dir())));
     // one active copy per game process
     let name: Vec<u16> = format!("Local\\vi_radio_{}", std::process::id()).encode_utf16().chain(Some(0)).collect();
     let h = CreateMutexW(std::ptr::null(), 0, name.as_ptr());
