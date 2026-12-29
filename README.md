@@ -96,7 +96,7 @@ terms also limit how its audio may be used. Read them; this project has not been
 6. Press **Apply**.
 
 **Your own stations (optional).** Under the game's stations, press **+ Create a station**, type a name and paste a
-playlist link, then press **Apply**. You can create up to 5. They are added to the radio wheel and show a music note
+playlist link, then press **Apply**. You can create up to 20. They are added to the radio wheel and show a music note
 until you give them a logo on the **Customize** tab. **Remove** takes one away.
 
 ## Step 5: Play

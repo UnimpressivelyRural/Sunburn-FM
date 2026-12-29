@@ -44,7 +44,8 @@ The mod (`.asi`), while the game runs:
 * draws the song card and volume level over the game
 * reads Spotify's settings and local file list, to match loudness
 * connects to `accounts.spotify.com` and `api.spotify.com`
-* writes its settings, log and state files (`ow_radio*`) next to itself
+* writes its settings, log and state files (`ow_radio*`) next to itself, including the last 50 songs each playlist
+  played (`ow_radio_history.txt`), so stations do not repeat them
 
 The setup app writes the settings and logo files, opens your browser to sign in (listening briefly on
 `127.0.0.1:8888`), connects to Spotify, writes a short log (`ow_radio_setup.log`), downloads your playlists' cover pictures from Spotify's picture servers
