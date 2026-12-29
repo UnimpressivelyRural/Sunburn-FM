@@ -45,6 +45,9 @@ You need all of these:
 | Spotify **Premium** | Needed for the developer app below and for playback control. |
 | Playlists that are **yours** (or that you collaborate on) | Spotify does not let the app read other people's playlists. To use one, copy its songs into a playlist of your own. |
 
+**Tested and working with** Vodka Continued 1.1.4 and Larp More Better 0.9.1. This project is not connected to either:
+please take questions about them to their own pages.
+
 This is for single-player, offline play.
 
 ## Step 1: Install VISE
@@ -123,7 +126,7 @@ playing.
 | Hold d-pad left, press **Circle / B** | Next song. |
 | Hold d-pad left, press **Square / X** | Previous song. |
 
-![The song card above the vehicle card](docs/song-card.jpg)
+![The song card above the vehicle card](docs/song-card-closeup.jpg)
 
 *Redrawn from the game with example text.*
 
