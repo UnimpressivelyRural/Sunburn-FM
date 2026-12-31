@@ -118,6 +118,14 @@ fn timeline_ms(s: &Session, length_ms: u64) -> Option<u64> {
     Some(((line.Position().ok()?.Duration - start + since) / 10_000).max(0) as u64)
 }
 
+/// What is left of the song the media controls show, and its length (ms).
+fn song_left(s: &Session) -> Option<(i64, i64)> {
+    let line = s.GetTimelineProperties().ok()?;
+    let length = (line.EndTime().ok()?.Duration - line.StartTime().ok()?.Duration) / 10_000;
+    if length <= 0 { return None; }
+    Some((length - timeline_ms(s, length as u64)? as i64, length))
+}
+
 struct Link {
     heard: std::collections::HashMap<usize, Heard>,
     wanted_at: Instant,      // our station was last on then
@@ -160,6 +168,12 @@ struct Link {
     local: Option<bool>,            // the song is a local file (None: not known yet)
     local_until: Option<Instant>,   // look for a local file's bar until then
     art: crate::art::Art,           // the album cover as the wheel icon (sfm_radio.toml album_art, default off)
+    fading: Option<usize>,          // the station whose song fades out before an advert
+    ads_dead: Option<Instant>,      // since when an advert is on without the script ticks that follow it
+    ads_elsewhere: bool,            // another station was on before the player came back to it: Spotify is on that one's playlist
+    ads_left: Option<crate::ads::Left>, // the advert that was on when the player left the station
+    ads: crate::ads::Plan,          // adverts between songs (ads_every in the settings: after every so many songs, default 0 = off)
+    ads_each: u32,                  // radio_ads_length: adverts per break
     diag: crate::diag::Diag,        // issue #11's diagnostics (logging only)
 }
 
@@ -198,17 +212,16 @@ fn run() {
                        next_read: Instant::now(), last_early: 0,
                        last_carrier: f32::NAN.to_bits(), last_sid: 0x10000, pause_on_start: true, continuous: false, start_check: None,
                        was_playing: false, session: false, no_session_told: false, no_session_since: None, loud, local: None, local_until: None,
-                       art: crate::art::Art::new(toml_bool(&toml, "album_art").unwrap_or(false)), diag: crate::diag::Diag::new() };
+                       art: crate::art::Art::new(toml_bool(&toml, "album_art").unwrap_or(false)), fading: None, ads_dead: None, ads_elsewhere: false, ads_left: None, ads: crate::ads::Plan::new(crate::spotify::ads_every().unwrap_or(0)),
+                       ads_each: toml_num(&toml, "radio_ads_length").unwrap_or(1.0).clamp(1.0, 4.0) as u32, diag: crate::diag::Diag::new() };
+    if l.ads.every > 0 { log(&format!("link: ads_every = {}: adverts between songs, {} at a time", l.ads.every, l.ads_each)); }
     if l.loud.is_on() { crate::files::start(l.loud.file_keys()); } // local files measured before they play
     l.pause_on_start = toml_bool(&toml, "pause_on_start").unwrap_or(true);
     if l.pause_on_start { l.start_check = Some(Instant::now() + START_CHECK); } else { log("link: pause_on_start = false: Spotify playing outside the game is left alone"); }
     l.continuous = toml_bool(&toml, "continuous_playback").unwrap_or(false);
     if l.continuous { log("link: continuous_playback = true: once the station has played, Spotify plays on (unheard) while you are away from it"); }
-    let skip = toml_bool(&toml, "controller_skip").unwrap_or(true);
-    if !skip { log("link: controller_skip = false: no skipping from the controller"); }
-    crate::pad::set_skipping(skip);
     let h = hud_settings(&toml);
-    if skip || h.display || h.presets { crate::pad::start(); }
+    if h.display || h.presets { crate::pad::start(); }
     let world = toml_bool(&toml, "world_radios").unwrap_or(false);
     WORLD_RADIOS.store(world, Ordering::Relaxed);
     log(if world { "link: world_radios = true: radios in the world tuned to the station play Spotify too" }
@@ -223,20 +236,22 @@ fn run() {
         // issue #11's diagnostics: after the tick, so a slow look into Spotify never holds up its controls
         // next full tick in 0.25 s (a new song is seen within that), or at once when the player tunes to / away from our
         // station, when a new song's artists are due to be asked for again, or when its cover is due to be read
-        for _ in 0..5 {
+        for k in 0..5 {
             if STOP.load(Ordering::SeqCst) { break; }
             std::thread::sleep(Duration::from_millis(50));
             #[cfg(feature = "dev")] crate::rec::drain();
             crate::songs::report();
             update_quiet();
             if l.seek.is_some() || l.asked.is_some() || skip_due() { break; }
-            if want_now() != l.last_want || l.read_due() || l.art.due() || crate::pad::pending() { break; }
+            if l.fading.is_some() && k >= 1 { break; } // the break starts on time
+            if want_now() != l.last_want || l.read_due() || l.art.due() { break; }
         }
     }
     // unload: Spotify playing for us (lowered) would come back at full volume; pause it first (not one to hand back)
     if l.ours_playing && crate::inject::installed() && !(l.was_playing && !l.pause_on_start) {
         if let Err(e) = l.pause_spotify() { log(&format!("link: pause on exit failed: {e}")); }
     }
+    if crate::ads::busy() { crate::ads::end(); } // the game's station has its own programme back
     #[cfg(feature = "dev")] crate::rec::shutdown();
     // vi_link_stop stopped these before this thread, but this thread may have started them after that (its own
     // start-up above, still running when the unload came); vi_link_stop waits for this thread, so for them too
@@ -476,6 +491,7 @@ impl Link {
         // the player's car radio, driver or passenger (current_station alone is 0 for a passenger)
         let (cur, on) = if r != 0 { (unsafe { player_station(image, r) }, radio_on(r)) } else { (0, false) };
         let by_radio = clone != 0 && cur == clone && on;
+        if self.fading.is_some_and(|st| !by_radio || st != clone) { self.fading = None; crate::inject::fade_out(false); }
         let plays = clone != 0 && game_plays_us(); // game_plays_us always runs once set up: it follows the hit count
         let other = on && cur != 0 && cur != clone; // the player's radio on another station
         let (now, prev) = (uptime_ms(), TICK_AT_MS.load(Ordering::Relaxed));
@@ -555,10 +571,9 @@ impl Link {
         let appeared = !self.session && spotify.is_some();
         self.session = spotify.is_some();
         if self.session { self.no_session_since = None; }
-        // This tick's volume step ran without the newly appeared session. Keep controller presses queued until the
-        // next tick lowers it before any play or skip request. Wanting the station also finishes the startup check.
+        // This tick's volume step ran without the newly appeared session: the
+        // next tick lowers it before any play request. Wanting the station also finishes the startup check.
         if appeared && want { self.start_check = None; return Ok(()); }
-        let skips = crate::pad::take(); // controller presses (pad.rs): acted on below, or dropped
         let Some(s) = spotify else {
             // Spotify running but not in Windows' media controls: the station can neither play it nor show its songs. A
             // Spotify that has played nothing since it started is often not there yet (it shows up with its first song);
@@ -577,7 +592,6 @@ impl Link {
                     }
                 }
             }
-            if !skips.is_empty() { log("pad: skip ignored (Spotify is not running)"); }
             self.start_check = None; // not running when the game started: nothing to pause
             crate::dance::MUSIC.store(false, Ordering::Relaxed);
             self.state(format!("ours={want} radio_on={on} spotify=not running"));
@@ -599,35 +613,70 @@ impl Link {
                 log("link: Spotify was playing when the game started: paused (pause_on_start = false in sfm_radio.toml keeps it playing)");
             }
         }
-        // controller skip (pad.rs): only while our station plays (Spotify playing for anything else is not ours to skip)
-        let mut sent = false;
-        for (at, k) in skips {
-            let what = if k == crate::pad::Skip::Next { "next song" } else { "previous song" };
-            // checked right before each skip: the calls above (or an earlier skip) take time, the player can tune away
-            if !crate::pad::fresh(at) { log(&format!("pad: {what} dropped (pressed too long ago)")); continue; }
-            if !want_now() { log("pad: skip ignored (the game is not playing the Spotify station)"); continue; }
-            sent = true;
-            let op = match k {
-                crate::pad::Skip::Next => s.TrySkipNextAsync(),
-                crate::pad::Skip::Previous => s.TrySkipPreviousAsync(),
-            };
-            // waited for 1 s at most (a Spotify that never answers must not hold up the volume, the station or an
-            // unload); its errors stay here (the rest of the tick goes on)
-            let res = op.and_then(|op| {
-                let t0 = Instant::now();
-                while op.Status()?.0 == 0 /* Started */ {
-                    if t0.elapsed() > Duration::from_secs(1) { return Ok(None); }
-                    std::thread::sleep(Duration::from_millis(20));
-                }
-                op.GetResults().map(Some)
-            });
-            match res {
-                Ok(Some(true)) => log(&format!("link: {what} (controller)")),
-                Ok(Some(false)) => log(&format!("link: {what} (controller): Spotify refused")),
-                Ok(None) => log(&format!("link: {what} (controller): no answer from Spotify within 1 s")),
-                Err(e) => log(&format!("link: {what} (controller) failed: {e}")),
+        // an advert break (ads.rs): Spotify is paused, the game's own audio is or will be heard
+        if let Some(mut l) = self.ads_left.take() {
+            let here = crate::setup::CLONE.load(Ordering::Relaxed) == l.station;
+            if l.long_over() || !crate::ads::can() {}
+            else if want && here {
+                set_quiet(1000);
+                if playing { s.TryPauseAsync()?.join()?; }
+                // `by_radio`: not only picked on the wheel yet
+                if by_radio && crate::inject::feeding() {
+                    log(&format!("ads: back on the station, {:.0} s of the advert left", l.seconds()));
+                    if l.seconds() >= 1.0 { crate::ads::rejoin(&l); } else { l.elsewhere = true; crate::ads::finish_left(&l); }
+                    self.ads_elsewhere = l.elsewhere;
+                    SKIPPED_FOR.store(l.station, Ordering::Relaxed); // no song is asked for
+                } else { self.ads_left = Some(l); }
+                if !crate::ads::busy() { return Ok(()); }
+            } else {
+                l.elsewhere |= want;
+                self.ads_left = Some(l);
             }
         }
+        if crate::ads::busy() {
+            let here = want && crate::setup::CLONE.load(Ordering::Relaxed) == crate::ads::station();
+            // Spotify, still paused, is started again further down in this tick
+            // not while the game is paused (its menu): nothing of it runs then, and the advert goes on after it
+            let dead = !crate::ads::over() && !crate::ads::ticking() && game_plays_us();
+            if !dead { self.ads_dead = None; }
+            let stalled = dead && self.ads_dead.get_or_insert_with(Instant::now).elapsed() > Duration::from_secs(3);
+            if !here || stalled {
+                log(if stalled { "ads: ended, the game's script ticks have stopped" } else { "ads: ended, the station is not on any more" });
+                let elsewhere = std::mem::take(&mut self.ads_elsewhere);
+                if !stalled {
+                    self.ads_left = crate::ads::leave().map(|mut l| { l.elsewhere = elsewhere; l });
+                } else {
+                    crate::ads::end();
+                    if elsewhere { SKIPPED_FOR.store(0, Ordering::Relaxed); } // a song of this station, below
+                }
+                self.raw = Default::default(); // the song's text again
+                set_quiet(0);
+            } else if crate::ads::over() && self.ads_elsewhere {
+                self.ads_elsewhere = false;
+                log("ads: on with a song of this station");
+                if !crate::ads::resume() { self.heard.remove(&crate::ads::station()); }
+                crate::ads::end();
+                self.raw = Default::default();
+                SKIPPED_FOR.store(0, Ordering::Relaxed); // as tuning in
+                set_quiet(1000);
+                return Ok(());
+            } else if crate::ads::over() {
+                let ok = crate::ads::resume() || s.TrySkipNextAsync()?.join()?;
+                let ok = s.TryPlayAsync()?.join()? && ok;
+                log(&format!("ads: on with the {} (accepted: {ok})", if crate::ads::resume() { "song" } else { "next song" }));
+                crate::ads::end();
+                self.raw = Default::default();
+                set_quiet(0);
+                return Ok(());
+            } else {
+                if crate::ads::ADVERT.load(Ordering::SeqCst) { self.all = None; self.publish_song("Advertisement", &crate::spotify::station_name(station_hash(crate::ads::station()))); } else if !crate::ads::ON_AIR.load(Ordering::SeqCst) { set_quiet(1000); }
+                self.state(format!("ours={want} radio_on={on}{} during an advert", if by_radio { "" } else { " via=own" }));
+                self.last_playing = false;
+                self.deaf_since = None;
+                return Ok(());
+            }
+        }
+        let mut sent = false;
         // new station: a song of its playlist, once, after it has stayed tuned for a moment and Spotify is turned down.
         // Not signed in, or the request failed: next song and a random start, as before genre stations.
         let station = crate::setup::CLONE.load(Ordering::Relaxed);
@@ -802,6 +851,29 @@ impl Link {
                     crate::beat::restart_capture();
                 }
                 return Ok(());
+            }
+        }
+        // a song is ending and an advert break is due: Spotify stops here, the script tick looks for an advert
+        if self.ads.every > 0 && listening && by_radio && !title.is_empty() {
+            self.ads.playing(&title, Instant::now());
+            let left = song_left(&s).filter(|_| crate::ads::can());
+            // the end of the song fades out
+            let fade = left.is_some_and(|(left, length)| self.ads.due(left - crate::inject::FADE_MS as i64, length)) && !crate::spotify::ads_of(station_hash(station)).is_empty();
+            crate::inject::fade_out(fade);
+            self.fading = fade.then_some(station);
+            let due = left.filter(|(left, length)| self.ads.due(*left, *length));
+            if let Some(((left, length), lender)) = due.and_then(|d| Some((d, ads_lender(station)?))) {
+                set_quiet(1500);
+                let paused = s.TryPauseAsync()?.join();
+                crate::inject::fade_out(false);
+                self.fading = None;
+                if paused? {
+                    log(&format!("ads: a break, {left} ms before the end of {title} ({} s)", length / 1000));
+                    crate::ads::begin(station, station_hash(station), lender, self.ads_each, crate::ads::Tune::NORMAL, false);
+                    self.ads.begun();
+                    return Ok(());
+                }
+                set_quiet(0);
             }
         }
         if !title.is_empty() {
@@ -1277,3 +1349,7 @@ mod tests {
         assert_eq!(add(&["Yeat", "Lyfestyle Corporation"], &["yeat"], false), v(&["Yeat", "Lyfestyle Corporation"]));
     }
 }
+
+/// Whose adverts the next break has, and what the song card says of them. The test build goes from station to station.
+/// Whose adverts are next on this station (0: not found, ads.rs takes the ones ours were copied from); None: no adverts there.
+fn ads_lender(station: usize) -> Option<usize> { crate::ads::lender(station_hash(station)).map(|h| crate::setup::station_of(h).unwrap_or(0)) }

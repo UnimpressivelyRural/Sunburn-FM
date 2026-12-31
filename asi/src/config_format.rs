@@ -13,6 +13,53 @@ pub const STATIONS: [(&str, u32); 22] = [
     ("Worldwide FM", 0xacbc6409),
 ];
 
+/// The genres of the game's stations that have adverts, as the game itself sorts them (each station's genre id; its two
+/// kinds of hip-hop and of Latin pop as one). Whose adverts a station plays is set in these; each break takes the next
+/// station's. Read from a running 1.0.2.1 (2026-12-31): the other five stations have no adverts, or (Symphony FM) keep them
+/// in a form the plugin does not read.
+#[allow(dead_code)]
+pub const AD_GENRES: [(&str, &[&str]); 14] = [
+    ("Hip-hop", &["VCRR", "Dirty South Classics"]), ("R&B", &["Honey FM"]), ("African", &["AfroBank FM"]),
+    ("Pop", &["Flash FM", "Stockyard FM"]), ("Dance", &["CircoLoco"]), ("Synth pop", &["Kaleidoscope FM"]),
+    ("80s", &["Vice City FM"]), ("Ballads", &["Emotion"]), ("Rock", &["V-Rock"]), ("Metal", &["The Chamber"]),
+    ("Country", &["Back Country Radio"]), ("Blues", &["Gloriana Blues"]), ("Jazz", &["Leonida Jazz"]),
+    ("Latin", &["Cocoteo FM", "Radio La Ola"]),
+];
+pub const ADS_MIX: &str = "mix";
+pub const ADS_OFF: &str = "off";
+/// Most songs between adverts that can be set.
+pub const ADS_EVERY_MAX: u32 = 20;
+
+/// The game's stations whose adverts a profile stands for: off, mix, or genres and stations with commas between them.
+/// None: something in it is neither.
+pub fn ad_lenders(profile: &str) -> Option<Vec<u32>> {
+    if profile.eq_ignore_ascii_case(ADS_OFF) { return Some(Vec::new()); }
+    if profile.eq_ignore_ascii_case(ADS_MIX) {
+        // every genre once before one comes again
+        let most = AD_GENRES.iter().map(|g| g.1.len()).max().unwrap_or(0);
+        return Some((0..most).flat_map(|k| AD_GENRES.iter().filter_map(move |g| g.1.get(k))).filter_map(|n| hash_of(n)).collect());
+    }
+    let mut all = Vec::new();
+    for one in profile.split(',').map(str::trim) {
+        let genre = AD_GENRES.iter().find(|g| g.0.eq_ignore_ascii_case(one)).map(|g| g.1.to_vec());
+        let names = genre.or_else(|| AD_GENRES.iter().flat_map(|g| g.1).find(|n| n.eq_ignore_ascii_case(one)).map(|n| vec![*n]))?;
+        for h in names.iter().filter_map(|n| hash_of(n)) { if !all.contains(&h) { all.push(h); } }
+    }
+    Some(all)
+}
+
+/// Whether one of the game's own stations has adverts the plugin can play.
+pub fn has_ads(station: u32) -> bool { AD_GENRES.iter().flat_map(|g| g.1).any(|n| hash_of(n) == Some(station)) }
+
+/// Whose adverts this station plays. A station of the player's own: its profile, or the mix. One of the game's: its own, or none.
+#[allow(dead_code)] // the plugin's; tested from the setup app
+pub fn ads_of(ads: &[(u32, String)], station: u32) -> Vec<u32> {
+    let profile = ads.iter().find(|a| a.0 == station).map_or(ADS_MIX, |a| a.1.as_str());
+    let lenders = ad_lenders(profile).unwrap_or_default();
+    if new_slot(station).is_some() || lenders.is_empty() { return lenders; }
+    if has_ads(station) { vec![station] } else { Vec::new() }
+}
+
 /// Stations the player makes, added to the wheel after the game's: `new1` .. `new20` in the settings.
 /// The game knows them by these hashes, so the words in them keep the mod's older name.
 pub const MAX_NEW: usize = 20;
@@ -28,6 +75,14 @@ pub const NEW_STATIONS: [u32; MAX_NEW] = [
 pub fn new_slot(hash: u32) -> Option<usize> { NEW_STATIONS.iter().position(|h| *h == hash) }
 /// What a made station is called until the player names it.
 pub fn new_name(slot: usize) -> String { format!("My Station {}", slot + 1) }
+
+/// What the wheel calls a station: the player's name for it, or the game's.
+#[allow(dead_code)] // the plugin's; tested from the setup app
+pub fn station_name(custom: &[(u32, String, String)], hash: u32) -> String {
+    custom.iter().find(|c| c.0 == hash).map(|c| c.1.clone()).filter(|n| !n.is_empty())
+        .or_else(|| new_slot(hash).map(new_name))
+        .or_else(|| STATIONS.iter().find(|s| s.1 == hash).map(|s| s.0.to_string())).unwrap_or_else(|| "Radio".into())
+}
 
 /// The order key of a station that goes after all the others. The game sorts the wheel by these keys, and gives stations
 /// with the same one no fixed order. `wheel`: the keys of the stations on it, in its order; `all`: every station's, also
@@ -56,7 +111,11 @@ const fn joaat(s: &str) -> u32 {
 
 pub struct Config { pub client_id: String, pub playlists: Vec<(String, String)>, pub stations: Vec<(u32, usize)>, pub artist_max_chars: usize,
     /// (station hash, own name or empty, own logo's path or empty)
-    pub custom: Vec<(u32, String, String)> }
+    pub custom: Vec<(u32, String, String)>,
+    /// Songs between adverts (0: no adverts); None: the file does not say.
+    pub ads_every: Option<u32>,
+    /// (station hash, advert profile)
+    pub ads: Vec<(u32, String)> }
 
 /// Longest artist line on the wheel, when the file does not say.
 pub const ARTIST_MAX_CHARS: usize = 40;
@@ -91,6 +150,7 @@ pub fn parse(text: &str) -> (Config, Vec<String>) {
     let (mut client_id, mut playlists, mut wanted, mut bad) = (String::new(), Vec::new(), Vec::new(), Vec::new());
     let mut artist_max_chars = ARTIST_MAX_CHARS;
     let mut custom: Vec<(u32, String, String)> = Vec::new();
+    let (mut ads_every, mut ads) = (None, Vec::<(u32, String)>::new());
     for line in text.lines() {
         let line = line.trim_start_matches('\u{feff}').trim();
         if line.is_empty() || line.starts_with('#') { continue; }
@@ -99,6 +159,15 @@ pub fn parse(text: &str) -> (Config, Vec<String>) {
         if k.eq_ignore_ascii_case("client_id") { client_id = v.to_string(); }
         else if k.eq_ignore_ascii_case("artist_max_chars") {
             match v.parse::<usize>() { Ok(n) => artist_max_chars = n.clamp(10, 200), Err(_) => bad.push(format!("not a number: {line}")) }
+        }
+        else if k.eq_ignore_ascii_case("ads_every") {
+            match v.parse::<u32>() { Ok(n) => ads_every = Some(n.min(ADS_EVERY_MAX)), Err(_) => bad.push(format!("not a number: {line}")) }
+        }
+        else if let Some(station) = k.strip_prefix("ads.") {
+            let Some(hash) = hash_of(station.trim()) else { bad.push(format!("unknown station: {}", station.trim())); continue; };
+            if ad_lenders(v).is_none() { bad.push(format!("no such ads: {line}")); continue; }
+            ads.retain(|a| a.0 != hash);
+            ads.push((hash, v.to_string()));
         }
         else if let Some(name) = k.strip_prefix("playlist.") {
             let id = v.split("playlist/").last().unwrap_or(v).split("playlist:").last().unwrap_or(v);
@@ -122,7 +191,7 @@ pub fn parse(text: &str) -> (Config, Vec<String>) {
             (_, None) => bad.push(format!("{name}: no playlist called {list}")),
         }
     }
-    (Config { client_id, playlists, stations, artist_max_chars, custom }, bad)
+    (Config { client_id, playlists, stations, artist_max_chars, custom, ads_every, ads }, bad)
 }
 
 

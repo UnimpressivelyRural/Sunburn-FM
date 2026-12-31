@@ -25,7 +25,7 @@ going.
 * Song title and artists on the radio wheel.
 * A "now playing" card with a live visualizer for every music station, styled like the game's own HUD.
 * Three volume levels for every station, changed from the radio wheel.
-* Skip songs with your controller.
+* The game's own radio ads between your songs, if you turn them on. Pick which kind of ads each station plays.
 * Stations behave like live radio: time passes while you are away.
 * Your own station names and square logos.
 * A setup app, so you never have to edit a file by hand.
@@ -41,7 +41,7 @@ You need all of these:
 | Windows 11 | Windows 10 is untested. |
 | The game already running on your PC, **build 1.0.2.1** | This project does not include the game or a way to run it, and cannot help you get either. Use a copy you own. |
 | [VISE](https://github.com/letilav0/VISE) installed in that game | The mod loader. Use the latest release (tested with 1.2.0). |
-| A controller | Needed for the song card, volume levels and skipping. The radio itself works without one. |
+| A controller | Needed for the song card and the volume levels. The radio itself works without one. |
 | Spotify **desktop app**, signed in | The web player does not work. |
 | Spotify **Premium** | Needed for the developer app below and for playback control. |
 | Playlists that are **yours** (or that you collaborate on) | Spotify does not let the app read other people's playlists. To use one, copy its songs into a playlist of your own. |
@@ -98,17 +98,38 @@ terms also limit how its audio may be used. Read them; this project has not been
 3. **Account** tab: check that **Mod folder** is your `plugins` folder. Paste your Client ID and press
    **Sign in with Spotify**. Approve in the browser.
 4. **Stations** tab: your playlists are listed on the right. Click one to copy its link, then paste it into a
-   station's box (Ctrl+V). You can also copy a link from Spotify (right-click a playlist > **Share** >
+   station's box (right-click > **Paste**, or Ctrl+V). You can also copy a link from Spotify (right-click a playlist > **Share** >
    **Copy link to playlist**), paste it, then press **Check links**.
 5. **Customize** tab (optional): rename stations (up to 32 characters) or add logos. Logos must be square.
 
    ![The Customize tab of the setup app](docs/customize.png)
 
-6. Press **Apply**.
+6. **Radio ads** tab (optional): see [Radio ads](#radio-ads-optional).
+7. Press **Apply**.
 
 **Your own stations (optional).** Under the game's stations, press **+ Create a station**, type a name and paste a
 playlist link, then press **Apply**. You can create up to 20. They are added to the radio wheel and show a music note
 until you give them a logo on the **Customize** tab. **Remove** takes one away.
+
+## Radio ads (optional)
+
+Your stations can play the game's own ads between your songs, like a real radio station. They are off until you turn
+them on.
+
+1. In the setup app's **Radio ads** tab, turn ads on and choose how many songs play between two ads (1 to 20).
+2. Click one of your own stations and tick the kinds of ads it plays: Rock, Country, Latin and so on, as many as you
+   like. A station without a choice plays a mix of all of them.
+3. Press **Apply**.
+
+![The Radio ads tab of the setup app](docs/radio-ads.png)
+
+* The ads come from your game as it runs. Nothing is recorded, and this download contains no game audio.
+* An ad plays when a song ends, then a new song starts. While it is on, the song card says **Advertisement**.
+* Get out during an ad and it goes on without you, like your songs do.
+* The game's stations share many of their ads, so you can hear the same ad under two genres.
+* Your playlist on one of the **game's own** stations: that station can only play its own ads or none, and a few of
+  them have none.
+* No ad starts while you are on foot. It comes after the next song that ends with you in a vehicle.
 
 ## Step 5: Play
 
@@ -116,16 +137,13 @@ Start Spotify, then the game. Get in a car and pick one of your stations. Close 
 
 ## Controls and on-screen display
 
-The song card and the volume levels work on the game's own stations too. Skipping works while one of your stations is
-playing.
+The song card and the volume levels work on the game's own stations too.
 
 | Do this | What happens |
 |---|---|
 | Tap **d-pad down** in a vehicle | A card with the song's title, artist and a visualizer appears with the game's vehicle card, and leaves with it. |
 | Hold **d-pad left** (radio wheel) | The volume level and its buttons appear bottom left. |
 | Hold d-pad left, press **Triangle / Y** | Next volume level: medium, high, low. Your choice is remembered. |
-| Hold d-pad left, press **Circle / B** | Next song. |
-| Hold d-pad left, press **Square / X** | Previous song. |
 
 ![The song card above the vehicle card](docs/song-card-closeup.jpg)
 
@@ -154,7 +172,6 @@ button_icons = "auto"     # or "playstation", "xbox"
 volume_presets = true
 volume_low_db = -8
 volume_high_db = 6
-controller_skip = true
 ```
 
 ## Known limitations
@@ -206,6 +223,7 @@ different **game** build will not work: the mod detects it and leaves the game a
 | No sound | Open the Spotify desktop app and play any song once. Allow audio recording if your antivirus asks. |
 | Music is very loud or very quiet from song to song | In Spotify, **Settings > Playback**: turn **Normalize volume** on, volume level **Normal**. |
 | Spotify stays quiet after a crash | Raise Spotify in the Windows volume mixer, or start the game once more. |
+| No ads | Check that ads are on in the **Radio ads** tab and that you pressed **Apply**. They need game build 1.0.2.1. |
 | Crash after adding a name or logo | Press **Reset** on that station, then **Apply**. |
 
 **Reporting a bug:** open an issue with `sfm_radio.log`, your VISE version, and what you did. Look through the log first,

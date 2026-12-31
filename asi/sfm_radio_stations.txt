@@ -53,6 +53,16 @@ station.Worldwide FM = default
 # logo.STATION = folder\picture.png    the station's icon: a square picture, path from this folder
 # Works for any station, with or without a playlist. Delete a line to get the game's own back.
 
+# ---- Radio ads ----
+# The game's own ads between your songs.
+# ads_every = 3          an ad after every 3 songs (1 to 20); 0 = no ads
+# ads.new1 = Rock, Metal whose ads your own station plays: mix, or one or more genres with commas between them:
+#                        Hip-hop, R&B, African, Pop, Dance, Synth pop, 80s, Ballads, Rock, Metal, Country,
+#                        Blues, Jazz, Latin. A game station's name works too, for example Radio La Ola
+# ads.STATION = off      no ads on that station
+# Your own stations without a line play the mix; the game's stations play their own ads.
+ads_every = 0
+
 # ---- Remembered links (only used by Sunburn FM Setup) ----
 # The mod ignores this section. When you switch a station off in the app, its link
 # is kept here so the app can fill it in again. To switch one on by hand, give its

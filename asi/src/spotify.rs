@@ -37,6 +37,13 @@ fn config() -> &'static Config {
 /// The player's own station names and logos.
 pub fn custom() -> &'static [(u32, String, String)] { &config().custom }
 
+/// What the wheel calls a station.
+pub fn station_name(hash: u32) -> String { crate::config_format::station_name(custom(), hash) }
+/// Songs between adverts, if the settings say.
+pub fn ads_every() -> Option<u32> { config().ads_every }
+/// The game's stations whose adverts this station plays, in turn; none: no adverts there.
+pub fn ads_of(station_hash: u32) -> Vec<u32> { crate::config_format::ads_of(&config().ads, station_hash) }
+
 /// The playlist of a station, None = the station keeps the game's own audio.
 pub fn playlist_for(station_hash: u32) -> Option<usize> {
     config().stations.iter().find(|s| s.0 == station_hash).map(|s| s.1)

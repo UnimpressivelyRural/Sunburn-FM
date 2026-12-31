@@ -1,7 +1,7 @@
 // New in VI OpenWorld Radio, written by an AI (Claude).
 
 //! What the window edits, and how it is read from and written to sfm_radio_stations.txt.
-use crate::config_format::{new_name, new_slot, parse, MAX_NEW, STATIONS};
+use crate::config_format::{ad_lenders, ADS_MIX, ADS_OFF, AD_GENRES, new_name, new_slot, parse, MAX_NEW, STATIONS};
 
 /// The game's stations are rows 0..N; the player's own are rows N..ALL.
 pub const N: usize = STATIONS.len();
@@ -48,6 +48,16 @@ const CUSTOM_HELP: &str = "
 # logo.STATION = folder\\picture.png    the station's icon: a square picture, path from this folder
 # Works for any station, with or without a playlist. Delete a line to get the game's own back.
 ";
+const ADS_HELP: &str = "
+# ---- Radio ads ----
+# The game's own ads between your songs.
+# ads_every = 3          an ad after every 3 songs (1 to 20); 0 = no ads
+# ads.new1 = Rock, Metal whose ads your own station plays: mix, or one or more genres with commas between them:
+#                        Hip-hop, R&B, African, Pop, Dance, Synth pop, 80s, Ballads, Rock, Metal, Country,
+#                        Blues, Jazz, Latin. A game station's name works too, for example Radio La Ola
+# ads.STATION = off      no ads on that station
+# Your own stations without a line play the mix; the game's stations play their own ads.
+";
 const OFF_HELP: &str = "
 # ---- Remembered links (only used by Sunburn FM Setup) ----
 # The mod ignores this section. When you switch a station off in the app, its link
@@ -63,6 +73,7 @@ pub struct Row {
     pub name: String, // own name on the wheel; empty: the game's
     pub logo: String, // own picture, path from the mod folder; empty: the game's
     pub made: bool,   // a station of the player's own that has been created (rows N.. only)
+    pub ads: String,  // whose adverts it plays, as in the file; empty: the usual ones
 }
 
 /// Longest station name the app lets through.
@@ -79,9 +90,43 @@ pub struct Model {
     pub client_id: String,
     artist_max_chars: usize,
     pub rows: Vec<Row>,
+    pub ads_every: u32, // songs between adverts; 0: none
     names: Vec<(String, String)>, // playlist name -> id, as the file had them
     extra: Vec<String>,           // station.0xHASH lines of stations this app does not know
 }
+
+/// The genres and stations in a station's adverts; none for the mix or for no adverts.
+pub fn picked(ads: &str) -> Vec<&str> {
+    ads.split(',').map(str::trim).filter(|a| !a.is_empty() && !a.eq_ignore_ascii_case(ADS_MIX) && !a.eq_ignore_ascii_case(ADS_OFF)).collect()
+}
+fn has(on: &[&str], name: &str) -> bool { on.iter().any(|a| a.eq_ignore_ascii_case(name)) }
+/// How much of a genre is picked: each of its stations, in its order.
+pub fn genre_state(ads: &str, genre: usize) -> Vec<bool> {
+    let (on, (name, stations)) = (picked(ads), AD_GENRES[genre]);
+    stations.iter().map(|s| has(&on, name) || has(&on, s)).collect()
+}
+/// Sets which of a genre's stations are picked: all are written as the genre. The others keep their place.
+fn set_genre(ads: &str, genre: usize, now: &[bool]) -> String {
+    let (name, stations) = AD_GENRES[genre];
+    let mut on = picked(ads);
+    on.retain(|a| !a.eq_ignore_ascii_case(name) && !has(stations, a));
+    if now.iter().all(|x| *x) { on.push(name); } else { on.extend(stations.iter().zip(now).filter(|s| *s.1).map(|s| *s.0)); }
+    on.join(", ")
+}
+/// A click on a genre: all of it, or none if any of it was picked.
+pub fn click_genre(ads: &str, genre: usize) -> String {
+    let was = genre_state(ads, genre);
+    set_genre(ads, genre, &vec![!was.contains(&true); was.len()])
+}
+/// A click on one station of a genre: only that one if none or all were picked, else that one on or off.
+pub fn click_station(ads: &str, genre: usize, station: usize) -> String {
+    let mut now = genre_state(ads, genre);
+    if now.iter().all(|x| *x) { now.fill(false); }
+    now[station] = !now[station];
+    set_genre(ads, genre, &now)
+}
+/// Takes one genre or station out.
+pub fn without(ads: &str, name: &str) -> String { picked(ads).into_iter().filter(|a| !a.eq_ignore_ascii_case(name)).collect::<Vec<_>>().join(", ") }
 
 /// The 22-character id in a playlist link or URI.
 pub fn playlist_id(link: &str) -> Option<String> {
@@ -111,9 +156,10 @@ impl Model {
         for (hash, name, logo) in &c.custom {
             if let Some(i) = row_of(*hash) { rows[i].name = name.clone(); rows[i].logo = logo.clone(); rows[i].made = i >= N; }
         }
+        for (hash, profile) in &c.ads { if let Some(i) = row_of(*hash) { rows[i].ads = profile.clone(); } }
         let extra = c.stations.iter().filter(|s| row_of(s.0).is_none())
             .map(|s| format!("station.0x{:08x} = {}", s.0, c.playlists[s.1].0)).collect();
-        Model { client_id: c.client_id, artist_max_chars: c.artist_max_chars, rows, names: c.playlists, extra }
+        Model { client_id: c.client_id, artist_max_chars: c.artist_max_chars, rows, ads_every: c.ads_every.unwrap_or(0), names: c.playlists, extra }
     }
 
     /// Stations switched on without a usable playlist link.
@@ -177,7 +223,11 @@ impl Model {
             if !name.is_empty() { custom += &format!("name.{station} = {name}\n"); }
             if !r.logo.is_empty() { custom += &format!("logo.{station} = {}\n", r.logo); }
         }
-        format!("{HEADER}{}\n{DISPLAY}{}\n{PLAYLISTS}{playlists}{STATIONS_HELP}{stations}{CUSTOM_HELP}{custom}{OFF_HELP}{off}",
+        let mut ads = format!("ads_every = {}\n", self.ads_every);
+        for (i, r) in self.rows.iter().enumerate() {
+            if (i < N || r.made) && !r.ads.is_empty() && ad_lenders(&r.ads).is_some() { ads += &format!("ads.{} = {}\n", key_of(i), r.ads); }
+        }
+        format!("{HEADER}{}\n{DISPLAY}{}\n{PLAYLISTS}{playlists}{STATIONS_HELP}{stations}{CUSTOM_HELP}{custom}{ADS_HELP}{ads}{OFF_HELP}{off}",
             format_args!("client_id = {}\n", self.client_id.trim()), format_args!("artist_max_chars = {}\n", self.artist_max_chars))
     }
 }
@@ -349,6 +399,10 @@ mod tests {
         assert_eq!(c.stations.len(), 12);
         assert!(c.stations.iter().any(|s| s.0 == crate::config_format::NEW_STATIONS[0]));
         assert!(c.custom.iter().any(|s| s.0 == crate::config_format::NEW_STATIONS[1] && s.1 == "My Station 2"));
+        use crate::config_format::{station_name, NEW_STATIONS as NEW};
+        let names = |c: &[(u32, String, String)], h| station_name(c, h);
+        assert_eq!((names(&c.custom, NEW[0]), names(&[], NEW[1])), ("Night Drive".into(), "My Station 2".into()));
+        assert_eq!((names(&c.custom, 0xa7e557a1), names(&[], 1)), ("VCRR".into(), "Radio".into()));
         let mut again = Model::load(&text);
         assert!(again.rows[a].made && again.rows[b].made && again.rows[a].name == "Night Drive");
         again.rows[a] = Row::default(); // removed: the other keeps its place
@@ -357,6 +411,60 @@ mod tests {
         assert!(!c.custom.iter().any(|s| s.0 == crate::config_format::NEW_STATIONS[0]));
         for _ in 0..crate::config_format::MAX_NEW - 1 { assert!(again.create().is_some()); }
         assert!(again.create().is_none());
+    }
+
+    #[test]
+    fn ads_are_kept_and_reach_the_plugin() {
+        use crate::config_format::{ads_of, NEW_STATIONS as NEW};
+        let mut m = Model::load(SAMPLE);
+        assert_eq!(m.ads_every, 0); // a file from before there were ads
+        m.ads_every = 4;
+        for (k, p) in ["Latin", "Rock, country,Radio La Ola , V-Rock", "off", ""].into_iter().enumerate() {
+            let i = m.create().unwrap();
+            assert_eq!(i, N + k);
+            m.rows[i].link = link_of("1234567890123456789012");
+            m.rows[i].ads = p.into();
+        }
+        let hash = |n: &str| STATIONS.iter().find(|s| s.0 == n).unwrap().1;
+        m.rows[row_of(hash("V-Rock")).unwrap()].ads = "off".into();
+        let text = m.to_text();
+        assert_eq!(Model::load(&text).to_text(), text);
+        let (c, bad) = parse(&text);
+        assert!(bad.is_empty(), "{bad:?}");
+        assert_eq!(c.ads_every, Some(4));
+        let of = |h| ads_of(&c.ads, h);
+        assert_eq!(of(NEW[0]), [hash("Cocoteo FM"), hash("Radio La Ola")]);
+        assert_eq!(of(NEW[1]), [hash("V-Rock"), hash("Back Country Radio"), hash("Radio La Ola")]);
+        assert!(of(NEW[2]).is_empty());
+        let mut mix = of(NEW[3]);
+        assert_eq!(mix.len(), 17);
+        mix.sort(); mix.dedup();
+        assert_eq!(mix.len(), 17);
+        // the game's own stations: their own adverts or none, never another's
+        assert_eq!(of(hash("Emotion")), [hash("Emotion")]);
+        assert!(of(hash("V-Rock")).is_empty() && of(hash("WKTT")).is_empty());
+        let (c, bad) = parse("ads_every = 99\nads.new1 = Rock, Polka\nads.nowhere = mix\nads.new2 = latin");
+        assert_eq!((c.ads_every, bad.len(), c.ads.len()), (Some(20), 2, 1));
+        assert_eq!(ads_of(&c.ads, NEW[1]).len(), 2);
+    }
+
+    #[test]
+    fn clicks_on_genres_and_their_stations() {
+        let g = |n: &str| AD_GENRES.iter().position(|x| x.0 == n).unwrap();
+        let a = click_genre("", g("Rock"));
+        assert_eq!(a, "Rock");
+        let a = click_genre(&a, g("Hip-hop"));
+        assert_eq!(a, "Rock, Hip-hop");
+        let one = click_station(&a, g("Hip-hop"), 1); // of a whole genre: only that one
+        assert_eq!(one, "Rock, Dirty South Classics");
+        assert_eq!(genre_state(&one, g("Hip-hop")), [false, true]);
+        assert_eq!(click_station(&one, g("Hip-hop"), 0), "Rock, Hip-hop"); // both: the genre
+        assert_eq!(click_station(&one, g("Hip-hop"), 1), "Rock");
+        assert_eq!(click_genre(&one, g("Hip-hop")), "Rock");
+        assert_eq!(click_genre("off", g("Latin")), "Latin");
+        assert_eq!(click_station("mix", g("Latin"), 0), "Cocoteo FM");
+        assert_eq!(without("rock, Latin", "Rock"), "Latin");
+        for k in 0..AD_GENRES.len() { assert!(ad_lenders(&click_genre("off", k)).is_some_and(|l| !l.is_empty())); }
     }
 
     #[test]

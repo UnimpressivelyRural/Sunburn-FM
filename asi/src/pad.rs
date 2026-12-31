@@ -1,11 +1,10 @@
 // From GTA-VI-Spotify-Radio by c4k3ss (MIT): https://github.com/c4k3ss/GTA-VI-Spotify-Radio
-// Used unchanged in VI OpenWorld Radio.
+// Modified for VI OpenWorld Radio by an AI (Claude).
 
-//! Controller skip: hold d-pad left (the radio wheel) and press B for Spotify's next song, X to go back (Circle and
-//! Square on a DualSense or DualShock 4). Read straight from the controller, only while the game window is in front:
-//! through XInput (as larp reads it), or, for those two, which are not XInput devices and which vodka reads over HID, from their HID
-//! reports (hidpad.rs). link.rs acts on a press only while the game plays our station. `controller_skip = false` in
-//! sfm_radio.toml turns it off. The game sees the buttons too (with the wheel open X and B do nothing there).
+//! The controller's buttons, for the song card (d-pad down) and the volume level (d-pad left, the radio wheel, with Y or
+//! Triangle). Read straight from the controller, only while the game window is up: through XInput (as larp reads it), or,
+//! for a DualSense or DualShock 4, which are not XInput devices and which vodka reads over HID, from their HID reports
+//! (hidpad.rs). The game sees the buttons too.
 
 use crate::hud::Controller;
 use crate::log;
@@ -26,40 +25,18 @@ const DPAD_RIGHT: u16 = 0x0008;
 pub(crate) const Y: u16 = 0x8000;
 pub(crate) const B: u16 = 0x2000;
 pub(crate) const X: u16 = 0x4000;
-/// A press waits this long for link.rs (a busy tick can take a moment); older ones are dropped, never acted on late.
-const FRESH: Duration = Duration::from_secs(2);
 const POLL: Duration = Duration::from_millis(10);
 /// An empty controller slot is slow to ask (XInput); empty ones are looked at this often.
 const SCAN: Duration = Duration::from_secs(2);
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Skip { Next, Previous }
-
 static STOP: AtomicBool = AtomicBool::new(false);
-/// `controller_skip`: false when the pad is read for the track display alone.
-static SKIPPING: AtomicBool = AtomicBool::new(true);
-pub fn set_skipping(on: bool) { SKIPPING.store(on, Ordering::Relaxed); }
 static THREAD: Mutex<Option<JoinHandle<()>>> = Mutex::new(None);
-static PRESSES: Mutex<Vec<(Instant, Skip)>> = Mutex::new(Vec::new());
 
 /// XINPUT_STATE
 #[repr(C)]
 #[derive(Default)]
 struct State { packet: u32, buttons: u16, lt: u8, rt: u8, lx: i16, ly: i16, rx: i16, ry: i16 }
 type GetState = unsafe extern "system" fn(u32, *mut State) -> u32;
-
-fn presses() -> std::sync::MutexGuard<'static, Vec<(Instant, Skip)>> { PRESSES.lock().unwrap_or_else(|p| p.into_inner()) }
-
-/// The presses waiting for link.rs, oldest first, with when each was made; each is handed out once.
-pub fn take() -> Vec<(Instant, Skip)> {
-    presses().drain(..).filter(|(t, _)| fresh(*t)).collect()
-}
-
-/// A press made at `t` may still be acted on (link.rs checks again right before it skips).
-pub fn fresh(t: Instant) -> bool { t.elapsed() < FRESH }
-
-/// A press is waiting (link.rs then ticks at once).
-pub fn pending() -> bool { presses().iter().any(|(t, _)| fresh(*t)) }
 
 pub fn start() {
     let mut t = match THREAD.lock() { Ok(t) => t, Err(_) => return };
@@ -103,8 +80,10 @@ fn xinput() -> Option<(HMODULE, GetState)> {
     None
 }
 
-/// The foreground window belongs to this process (the game), so a press meant for another window is not taken.
+/// The game takes the controller also while another window has the focus, so its window only has to be up, not minimized.
+/// No window known: the one in front must be the game's.
 fn game_in_front() -> bool {
+    if crate::close::game_size().is_some() { return true; }
     unsafe {
         let w = GetForegroundWindow();
         if w.is_null() { return false; }
@@ -114,14 +93,7 @@ fn game_in_front() -> bool {
     }
 }
 
-/// The skips a controller's new reading asks for: X / B pressed since the last one (`last`), with d-pad left held.
-fn skips(last: u16, now: u16) -> impl Iterator<Item = Skip> {
-    let down = now & !last;
-    let held = now & DPAD_LEFT != 0;
-    [(B, Skip::Next), (X, Skip::Previous)].into_iter().filter(move |&(bit, _)| held && down & bit != 0).map(|(_, s)| s)
-}
-
-/// Queues the skips a new reading asks for (only while the game window is in front).
+/// Acts on what a new reading says was pressed (only while the game window is up).
 fn note(last: u16, now: u16, front: bool) {
     if !front { return; }
     // straight down only; a tap asks for the song card, a hold is the game's compass (hud.rs tells them apart)
@@ -130,23 +102,16 @@ fn note(last: u16, now: u16, front: bool) {
     if last & !now & DPAD_DOWN != 0 && straight { crate::hud::down_released(); }
     // the wheel is held and Triangle / Y pressed: the next volume level (Cross turns the radio off in the game)
     if now & DPAD_LEFT != 0 && now & !last & Y != 0 { crate::hud::volume_button(); }
-    if !SKIPPING.load(Ordering::Relaxed) { return; }
-    let new: Vec<Skip> = skips(last, now).collect();
-    if new.is_empty() { return; }
-    let mut p = presses();
-    p.retain(|(t, _)| t.elapsed() < FRESH); // none taken (the link thread gone): no pile-up
-    p.extend(new.into_iter().map(|s| (Instant::now(), s)));
 }
 
 fn run() {
     let xi = xinput();
-    match xi { Some(_) => log("pad: hold d-pad left (radio wheel) and press B = next song, X = previous"),
+    match xi { Some(_) => log("pad: reading the controller"),
                None => log("pad: XInput not found (a DualSense or DualShock 4 is still read over HID)") }
-    log("pad: a DualSense or DualShock 4: hold d-pad left and press Circle = next song, Square = previous");
     let mut last = [0u16; 4];
     let mut connected = [false; 4];
     // a DualSense or DualShock 4 is not an XInput device and vodka reads it over HID (hidpad.rs); read here only
-    // while no XInput pad is connected, or a pad seen both ways would skip twice for one press
+    // while no XInput pad is connected, or a pad seen both ways would count twice for one press
     let mut hid: Option<crate::hidpad::Hid> = None;
     let mut hid_last: Option<u16> = None; // None: the first reading is the baseline
     let mut hid_err = String::new();
@@ -206,21 +171,4 @@ fn run() {
     crate::hud::wheel(false, Controller::Xbox);
     drop(hid); // cancels its pending read and closes the device before the DLL can be unloaded
     if let Some((module, _)) = xi { unsafe { FreeLibrary(module); } }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn x_and_b_skip_only_with_dpad_left_held() {
-        let v = |last, now| skips(last, now).collect::<Vec<_>>();
-        assert_eq!(v(0, X), vec![]);                                   // X alone: the game's
-        assert_eq!(v(DPAD_LEFT, DPAD_LEFT | X), vec![Skip::Previous]);
-        assert_eq!(v(DPAD_LEFT, DPAD_LEFT | B), vec![Skip::Next]);
-        assert_eq!(v(0, DPAD_LEFT | X), vec![Skip::Previous]);             // both in the same poll
-        assert_eq!(v(DPAD_LEFT | X, DPAD_LEFT | X), vec![]);           // held: once, not every poll
-        assert_eq!(v(X, DPAD_LEFT | X), vec![]);                       // X first, then the wheel: not a new press
-        assert_eq!(v(DPAD_LEFT, DPAD_LEFT | X | B), vec![Skip::Next, Skip::Previous]);
-    }
 }
