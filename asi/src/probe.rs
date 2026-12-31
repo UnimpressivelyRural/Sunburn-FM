@@ -16,6 +16,12 @@ pub unsafe fn readable(a: usize, n: usize) -> bool {
     a > 0x10000 && VirtualQuery(a as *const _, &mut m, std::mem::size_of::<MEMORY_BASIC_INFORMATION>()) != 0 && m.State == MEM_COMMIT
         && (m.Protect & (PAGE_NOACCESS | PAGE_GUARD)) == 0 && (m.BaseAddress as usize + m.RegionSize) >= a + n
 }
+/// Readable, and the game writes there itself.
+pub unsafe fn writable(a: usize, n: usize) -> bool {
+    let mut m: MEMORY_BASIC_INFORMATION = std::mem::zeroed();
+    readable(a, n) && VirtualQuery(a as *const _, &mut m, std::mem::size_of::<MEMORY_BASIC_INFORMATION>()) != 0
+        && m.Protect & (windows_sys::Win32::System::Memory::PAGE_READWRITE | windows_sys::Win32::System::Memory::PAGE_EXECUTE_READWRITE) != 0
+}
 fn ann(image: usize, v: usize) -> String {
     if v >= image && v < image + 0x10000000 { format!("image+{:#x}", v - image) } else { format!("{v:#x}") }
 }

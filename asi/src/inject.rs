@@ -344,8 +344,10 @@ unsafe fn build(blk: &mut [f32; FRAMES * 3]) {
         let was = f(&GAIN_NOW);
         let now = was + (f(&GAIN) - was) * 0.12;
         GAIN_NOW.store(now.to_bits(), Ordering::Relaxed);
-        let g0 = was * 10f32.powf(cur / 20.0);
-        let dg = (now * 10f32.powf(next / 20.0) - g0) / FRAMES as f32;
+        let g0 = was * 10f32.powf(cur / 20.0) * f(&FADE).powi(2);
+        let faded = if FADING.load(Ordering::Relaxed) { (f(&FADE) - FRAMES as f32 * 1000.0 / (SR as f32 * FADE_MS as f32)).max(0.0) } else { 1.0 };
+        FADE.store(faded.to_bits(), Ordering::Relaxed);
+        let dg = (now * 10f32.powf(next / 20.0) * faded.powi(2) - g0) / FRAMES as f32;
         for k in 0..FRAMES {
             let gk = g0 + dg * k as f32;
             let at = ((r as usize + k) & (NFR - 1)) * 2;
@@ -380,6 +382,13 @@ static THEIR_GAIN: AtomicU32 = AtomicU32::new(0x3f80_0000);
 static THEIR_FROM: AtomicU32 = AtomicU32::new(0x3f80_0000);
 static THEIR_TO: AtomicU32 = AtomicU32::new(0x3f80_0000);
 
+/// Our audio on its way to silence before an advert, and how far (f32 bits, 1: not).
+static FADING: AtomicBool = AtomicBool::new(false);
+static FADE: AtomicU32 = AtomicU32::new(0x3f80_0000);
+pub const FADE_MS: u64 = 1000;
+/// false: back to full, over one block.
+pub fn fade_out(on: bool) { FADING.store(on, Ordering::Relaxed); }
+
 pub fn set_theirs(station: usize, db: f32) {
     THEIRS.store(station, Ordering::Relaxed);
     THEIR_GAIN.store(10f32.powf(db / 20.0).to_bits(), Ordering::Relaxed);
@@ -402,22 +411,32 @@ unsafe fn theirs(wp: usize) {
     let ob = rq(g + OUT_BUFS); if ob == 0 { return; }
     let a = rq(image + G_AUDIO); if a == 0 { return; }
     let tick = rd(a + AUDIO_TICK);
-    let ch = (core::ptr::read_unaligned((wp + WP_CHANNELS) as *const u16) as usize).min(8);
-    let slot = |i: usize| core::ptr::read_unaligned((wp + WP_SLOTS + 2 * i) as *const u16);
+    if show { tap_bars(ob, wp, tick); }
+    if turn { turn_level(ob, wp, tick); }
+}
+
+unsafe fn channels(wp: usize) -> usize { (core::ptr::read_unaligned((wp + WP_CHANNELS) as *const u16) as usize).min(8) }
+unsafe fn slot_of(wp: usize, i: usize) -> u16 { core::ptr::read_unaligned((wp + WP_SLOTS + 2 * i) as *const u16) }
+
+/// The card's bars follow what this wave player just made.
+unsafe fn tap_bars(ob: usize, wp: usize, tick: u32) {
     // one wave player a tick for the bars (two play at once while songs cross over)
     static SHOWN: AtomicU32 = AtomicU32::new(u32::MAX);
-    if show && SHOWN.swap(tick, Ordering::Relaxed) != tick {
+    if SHOWN.swap(tick, Ordering::Relaxed) != tick {
         let mut mono = [0.0f32; FRAMES];
         let mut n = 0.0;
-        for i in 0..ch.min(2) {
-            if slot(i) == 0xffff { continue; }
-            let src = (ob + slot(i) as usize * 0x400) as *const f32;
+        for i in 0..channels(wp).min(2) {
+            if slot_of(wp, i) == 0xffff { continue; }
+            let src = (ob + slot_of(wp, i) as usize * 0x400) as *const f32;
             for (k, m) in mono.iter_mut().enumerate() { *m += *src.add(k); }
             n += 1.0;
         }
         if n > 0.0 { for m in mono { crate::viz::tap(m / n); } }
     }
-    if !turn { return; }
+}
+
+/// The volume level, applied to what this wave player just made.
+unsafe fn turn_level(ob: usize, wp: usize, tick: u32) {
     static MOVED: AtomicU32 = AtomicU32::new(u32::MAX);
     if MOVED.swap(tick, Ordering::Relaxed) != tick {
         let was = f32::from_bits(THEIR_TO.load(Ordering::Relaxed));
@@ -430,9 +449,9 @@ unsafe fn theirs(wp: usize) {
     let to = f32::from_bits(THEIR_TO.load(Ordering::Relaxed));
     if from == 1.0 && to == 1.0 { return; }
     let step = (to - from) / FRAMES as f32;
-    for i in 0..ch {
-        if slot(i) == 0xffff { continue; }
-        let dst = (ob + slot(i) as usize * 0x400) as *mut f32;
+    for i in 0..channels(wp) {
+        if slot_of(wp, i) == 0xffff { continue; }
+        let dst = (ob + slot_of(wp, i) as usize * 0x400) as *mut f32;
         for k in 0..FRAMES { *dst.add(k) *= from + step * k as f32; }
     }
 }
@@ -448,6 +467,11 @@ unsafe fn replace(wp: usize) {
     let a = rq(image + G_AUDIO); if a == 0 { return; }
     let tick = rd(a + AUDIO_TICK);
     HITS.fetch_add(1, Ordering::Relaxed);
+    if crate::ads::ON_AIR.load(Ordering::Relaxed) { // an advert (ads.rs): the game's own audio is heard
+        if crate::viz::on() { tap_bars(ob, wp, tick); }
+        turn_level(ob, wp, tick);
+        return;
+    }
     let cell = BLK.0.get();
     let par = (tick & 1) as usize;
     let old = CLOCK.load(Ordering::Acquire);
@@ -999,6 +1023,46 @@ mod tests {
         assert!(too_loud(&packet(1.0, 0.002), comp), "Windows still ramping down from full volume");
         assert!(too_loud(&packet(0.3, 1.0), comp), "Spotify back at full volume under the x10000 gain");
         assert!(!too_loud(&[0.0; 8], comp), "silence");
+    }
+
+    /// replace() itself, on memory laid out as the game's: overwritten normally, left as the game made it for an advert.
+    #[test]
+    fn an_advert_keeps_the_games_own_sound() {
+        use super::*;
+        let _one = crate::ads::ONE.lock().unwrap_or_else(|e| e.into_inner());
+        let mut image = vec![0u8; [G_OUT, G_AUDIO].into_iter().max().unwrap() + 8];
+        let (mut out, mut audio, mut station, mut wp) = (vec![0u64; 0x2000], vec![0u64; 0x2000], vec![0u64; 0x200], vec![0u64; 0x200]);
+        let mut bufs = vec![0f32; 0x100 * 4];
+        let (im, ou, au, st, w) = (image.as_mut_ptr() as usize, out.as_mut_ptr() as usize, audio.as_mut_ptr() as usize,
+            station.as_mut_ptr() as usize, wp.as_mut_ptr() as usize);
+        unsafe {
+            let put = |a: usize, v: usize| core::ptr::write_unaligned(a as *mut usize, v);
+            let put16 = |a: usize, v: u16| core::ptr::write_unaligned(a as *mut u16, v);
+            put(im + G_OUT, ou); put(ou + OUT_BUFS, bufs.as_mut_ptr() as usize); put(im + G_AUDIO, au);
+            put16(st + ST_SOUND_ID, 7); put16(w + WP_SOUND_ID, 7);
+            put16(w + WP_CHANNELS, 2); put16(w + WP_SLOTS, 0); put16(w + WP_SLOTS + 2, 1);
+            let (was_image, was_clone) = (IMAGE.swap(im, Ordering::SeqCst), CLONE.swap(st, Ordering::SeqCst));
+            let mut run = |tick: u32, on_air: bool| {
+                core::ptr::write_unaligned((au + AUDIO_TICK) as *mut u32, tick);
+                bufs.fill(0.25); // what the game decoded
+                crate::ads::ON_AIR.store(on_air, Ordering::SeqCst);
+                replace(w);
+                crate::ads::ON_AIR.store(false, Ordering::SeqCst);
+                bufs[..FRAMES].to_vec()
+            };
+            let hits = HITS.load(Ordering::SeqCst);
+            assert!(run(1001, false).iter().all(|v| *v == 0.0), "our (here silent) sound in its place");
+            assert!(run(1002, true).iter().all(|v| *v == 0.25), "the advert, untouched");
+            assert!(run(1003, false).iter().all(|v| *v == 0.0), "ours again right after it");
+            set_theirs(0, -8.0);
+            let quiet = (0..200).map(|t| run(1004 + t, true)[FRAMES - 1]).last().unwrap();
+            set_theirs(0, 0.0);
+            let back = (0..200).map(|t| run(1204 + t, true)[FRAMES - 1]).last().unwrap();
+            assert!((quiet - 0.25 * 10f32.powf(-0.4)).abs() < 0.001 && (back - 0.25).abs() < 0.001, "adverts at the volume level: {quiet} {back}");
+            assert_eq!(HITS.load(Ordering::SeqCst) - hits, 403, "still counted as our station playing");
+            IMAGE.store(was_image, Ordering::SeqCst);
+            CLONE.store(was_clone, Ordering::SeqCst);
+        }
     }
 
     #[test]

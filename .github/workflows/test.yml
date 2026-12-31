@@ -1,0 +1,32 @@
+# The automatic tests on a real Windows machine: on every pull request, by hand, and before a release is built.
+name: Test on Windows
+
+on:
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [asi, gui]
+    defaults:
+      run:
+        working-directory: ${{ matrix.part }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust
+        run: rustup toolchain install
+
+      - name: Test
+        run: cargo test --release --locked --target x86_64-pc-windows-gnu
+        env:
+          CARGO_PROFILE_RELEASE_LTO: "off"

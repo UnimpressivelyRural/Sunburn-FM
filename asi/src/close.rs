@@ -38,7 +38,7 @@ use windows_sys::Win32::Foundation::{CloseHandle, BOOL, HWND, LPARAM, LRESULT, W
 use windows_sys::Win32::System::Console::SetConsoleCtrlHandler;
 use windows_sys::Win32::System::Threading::{CreateEventW, SetEvent, WaitForSingleObject};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, EnumWindows, GetAncestor, GetClassNameW, GetWindowLongPtrW, GetWindowThreadProcessId, IsWindow,
+    CallNextHookEx, EnumWindows, GetAncestor, GetClassNameW, GetClientRect, GetForegroundWindow, IsIconic, GetWindowLongPtrW, GetWindowThreadProcessId, IsWindow,
     IsWindowVisible, SetWindowsHookExW, UnhookWindowsHookEx, CWPSTRUCT, GA_ROOTOWNER, GWL_EXSTYLE, HHOOK, MSG, SC_CLOSE,
     WH_CALLWNDPROC, WH_GETMESSAGE, WM_CLOSE, WM_DESTROY, WM_ENDSESSION, WM_SYSCOMMAND, WS_EX_TOOLWINDOW,
 };
@@ -90,6 +90,28 @@ fn ends_window(message: u32, wparam: usize) -> bool {
 }
 
 fn watched(hwnd: usize) -> bool { hwnd != 0 && WINDOWS.iter().any(|w| w.load(Ordering::Relaxed) == hwnd) }
+
+/// The size of the game's picture. With the game in front: that window's, as always. With another program in front while
+/// the game goes on: the game's largest window that is not minimized, never the other program's (a stretched song card in
+/// LMB, 2026-12-31). None: no such window.
+pub fn game_size() -> Option<(f32, f32)> {
+    unsafe {
+        let front = GetForegroundWindow();
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(front, &mut pid);
+        if pid == std::process::id() {
+            if let Some(size) = largest(client(front).into_iter()) { return Some(size); }
+        }
+    }
+    largest(WINDOWS.iter().map(|w| w.load(Ordering::Relaxed)).filter(|&h| h != 0).filter_map(|h| unsafe { client(h as HWND) }))
+}
+unsafe fn client(h: HWND) -> Option<(i32, i32)> {
+    let mut r = std::mem::zeroed();
+    (IsIconic(h) == 0 && GetClientRect(h, &mut r) != 0).then_some((r.right - r.left, r.bottom - r.top))
+}
+fn largest(sizes: impl Iterator<Item = (i32, i32)>) -> Option<(f32, f32)> {
+    sizes.filter(|&(w, h)| w > 0 && h > 0).max_by_key(|&(w, h)| w as i64 * h as i64).map(|(w, h)| (w as f32, h as f32))
+}
 
 /// On the window's own thread, inside a hook.
 fn seen(hwnd: HWND, message: u32, wparam: WPARAM) {
@@ -299,6 +321,12 @@ mod tests {
         assert!(!ends_window(0x0011, 0)); // WM_QUERYENDSESSION: only a question
         assert!(!ends_window(0x0082, 0)); // WM_NCDESTROY follows WM_DESTROY
         assert!(!ends_window(0, 0));
+    }
+
+    #[test]
+    fn the_games_largest_window_gives_the_size() {
+        assert_eq!(largest([(0, 0), (954, 1024), (1920, 1080)].into_iter()), Some((1920.0, 1080.0)));
+        assert_eq!(largest([(0, 0)].into_iter()), None);
     }
 
     #[test]

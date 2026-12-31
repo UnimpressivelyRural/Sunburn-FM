@@ -1,12 +1,11 @@
 // From GTA-VI-Spotify-Radio by c4k3ss (MIT): https://github.com/c4k3ss/GTA-VI-Spotify-Radio
-// Used unchanged in VI OpenWorld Radio.
+// Modified for VI OpenWorld Radio by an AI (Claude).
 
-//! A DualSense (or Edge) or DualShock 4 read straight from its HID device, for the controller skip (pad.rs). Vodka reads
+//! A DualSense (or Edge) or DualShock 4 read straight from its HID device, for pad.rs. Vodka reads
 //! these pads itself over HID and never lists them through XInput (a DualSense is not an XInput device), so XInput
-//! sees no controller there and the skip never fired. The device is opened a second time here, read-only and shared
+//! sees no controller there. The device is opened a second time here, read-only and shared
 //! (vodka opens it read/write, shared, and every open handle has its own queue of input reports, so this takes no
-//! report away from the game), and each input report is reduced to the three buttons the skip uses, D-pad left,
-//! Circle and Square, in XInput's button layout, so pad.rs treats them like any pad's.
+//! report away from the game), and each input report is reduced to the buttons it knows, in XInput's button layout, so pad.rs treats them like any pad's.
 //! Report layout (Linux hid-playstation's dualsense_input_report; vodka's parser agrees): the first button byte holds
 //! the D-pad hat in its low nibble (0 up, clockwise, 8 centred) and Square 0x10, Cross 0x20, Circle 0x40, Triangle
 //! 0x80. It sits at byte 8 of the USB report 0x01 (64 bytes) and at byte 9 of the Bluetooth report 0x31 (78 bytes), at
@@ -246,7 +245,7 @@ mod tests {
         assert_eq!(buttons(DualSense, false, &usb(0x02)), Some(0));                       // right
         assert_eq!(buttons(DualSense, false, &usb(0x06 | 0x40)), Some(DPAD_LEFT | B));    // left + Circle
         assert_eq!(buttons(DualSense, false, &usb(0x06 | 0x10)), Some(DPAD_LEFT | X));    // left + Square
-        assert_eq!(buttons(DualSense, false, &usb(0x08 | 0x20 | 0x80)), Some(0));         // Cross and Triangle are not used
+        assert_eq!(buttons(DualSense, false, &usb(0x08 | 0x20 | 0x80)), Some(crate::pad::Y)); // Triangle = Y (the volume level); Cross is not used
     }
 
     #[test]

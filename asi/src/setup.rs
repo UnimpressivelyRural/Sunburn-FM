@@ -132,6 +132,120 @@ pub unsafe fn add_station(r: usize, hash: u32) -> Result<usize, String> {
     Ok(page)
 }
 
+/// One of the player's stations (add_station's copy), not one of the game's.
+pub fn ours(station: usize) -> bool { station == 0 || unsafe { rq(station + ST_ASSET) } == station + AS_OFF }
+
+/// The two tables a station has besides its asset: what it can play, by category (+0x3B8), and its shuffle of that
+/// (+0x3D0). Each: pointer, buckets, entries.
+const TABLES: [usize; 2] = [0x3b8, 0x3d0];
+type Tables = [(usize, u32, u32); 2];
+/// Our station with a lender's tables, and what it had before.
+static LENT: Mutex<Option<(usize, Tables)>> = Mutex::new(None);
+unsafe fn tables(station: usize) -> Tables { TABLES.map(|o| (rq(station + o), rd(station + o + 8), rd(station + o + 0x10))) }
+/// The game reads them at any moment: the pointer never stands with more buckets than it has.
+unsafe fn set_tables(station: usize, to: &Tables) {
+    for (o, t) in TABLES.iter().zip(to) {
+        let at = station + o;
+        if t.1 <= rd(at + 8) { wd(at + 8, t.1); std::sync::atomic::fence(Ordering::SeqCst); wq(at, t.0); }
+        else { wq(at, t.0); std::sync::atomic::fence(Ordering::SeqCst); wd(at + 8, t.1); }
+        wd(at + 0x10, t.2);
+    }
+}
+
+/// A copy of a station's table of what it can play in which every category leads to its adverts: whatever the game looks for
+/// next, it finds an advert. All categories hold the same kind of list (peeked 2026-12-31: value {count, room, entries},
+/// each entry a show of type 0x11, for music, idents and adverts alike). The copy's buckets and nodes are our own memory,
+/// never freed (the game can be reading them; half a kilobyte a break); the adverts' list is the lender's.
+/// None: not as expected.
+fn only_adverts(t: (usize, u32, u32), read: crate::catalog::Read) -> Option<(usize, u32, u32)> {
+    let long = |at: usize| { let mut b = [0u8; 8]; read(at, &mut b).then(|| u64::from_le_bytes(b) as usize) };
+    if !(1..=256).contains(&t.1) { return None; }
+    let (mut heads, mut nodes, mut adverts) = (vec![], vec![], None);
+    for b in 0..t.1 as usize {
+        let (mut node, first) = (long(t.0 + 8 * b)?, nodes.len());
+        while node != 0 {
+            if nodes.len() >= 64 { return None; }
+            let key = long(node)?;
+            if key as u32 == crate::catalog::ADVERT { adverts = Some(long(node + 8)?); }
+            nodes.push(key);
+            node = long(node + 0x10)?;
+        }
+        heads.push((first, nodes.len()));
+    }
+    let adverts = adverts?;
+    let mut count = [0u8; 4];
+    if nodes.len() != t.2 as usize || !read(adverts, &mut count) || !(1..=64).contains(&u32::from_le_bytes(count)) { return None; }
+    // the buckets, then the nodes: category, list, next, unused
+    let at_node = |base: usize, k: usize| base + 8 * (heads.len() + 4 * k);
+    let copy = Vec::leak(vec![0usize; heads.len() + 4 * nodes.len()]);
+    let base = copy.as_ptr() as usize;
+    for (b, &(from, to)) in heads.iter().enumerate() {
+        if from < to { copy[b] = at_node(base, from); }
+        for k in from..to {
+            let n = heads.len() + 4 * k;
+            (copy[n], copy[n + 1], copy[n + 2]) = (nodes[k], adverts, if k + 1 < to { at_node(base, k + 1) } else { 0 });
+        }
+    }
+    Some((base, t.1, t.2))
+}
+
+/// For an advert break one of our stations runs the programme of `lender` (one of the game's stations; ours: None, after
+/// the break). Its asset's scheduling rules: add_station clears them in our copy, and without its "what comes next" table
+/// the game plays nothing but music (2026-12-31 log: 35 items, 35 songs). They hold the DJ's rules too, and he must not talk
+/// into Spotify: only during a break. +0x2c (the stereo submix effect) stays as add_station set it. And its tables, the
+/// game's own, lent as our copies have the template's all the time. Only our own page is written (one of the game's stations: its_own).
+pub unsafe fn rules(station: usize, lender: Option<usize>) -> bool {
+    let tpl = TEMPLATE_AT.load(Ordering::SeqCst);
+    if station == 0 || tpl == 0 { return false; }
+    if rq(station + ST_ASSET) != station + AS_OFF { return its_own(station, lender.is_some()); }
+    let mut lent = LENT.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((st, own)) = lent.take() { if rq(st + ST_ASSET) == st + AS_OFF { set_tables(st, &own); } }
+    let to = station + AS_OFF;
+    let from = match lender { Some(l) if l != 0 && crate::probe::readable(rq(l + ST_ASSET), 0x40) => rq(l + ST_ASSET), _ => 0 };
+    let (own, mut theirs) = (tables(station), if from != 0 { tables(lender.unwrap_or(0)) } else { Default::default() });
+    let adverts = if from != 0 { only_adverts(theirs[0], &crate::catalog::memory) } else { None };
+    // The game looks for a song, as ever, and finds an advert: heard as loud as a song. As an advert (the lender's rules lent
+    // too) it was muted altogether at times, and hardly heard beside the car (measured 2026-12-31).
+    let lend = if adverts.is_some() { 0 } else { from };
+    wd(to + 0x14, if lend != 0 { rd(lend + 0x14) } else { 0xffffffff });
+    for o in [0x18, 0x1c, 0x20, 0x24, 0x28, 0x30, 0x34] { wd(to + o, if lend != 0 { rd(lend + o) } else { 0 }); }
+    if from == 0 { return lender.is_none(); }
+    match adverts {
+        Some(t) => theirs[0] = t,
+        None => log("ads: the station's table is not as expected: its whole programme is searched"),
+    }
+    if own != theirs && theirs.iter().all(|t| t.0 != 0 && (1..=256).contains(&t.1)) {
+        *lent = Some((station, own));
+        set_tables(station, &theirs);
+    }
+    true
+}
+/// The asset's scheduling rules, and what "music only" is.
+const RULES: [(usize, u32); 8] = [(0x14, u32::MAX), (0x18, 0), (0x1c, 0), (0x20, 0), (0x24, 0), (0x28, 0), (0x30, 0), (0x34, 0)];
+/// One of the game's own stations (with a playlist) during a break: its table of what it can play and its rules as it had
+/// them. This is the game's memory: always given back.
+static KEPT: Mutex<Option<(usize, usize, Tables, [u32; 8])>> = Mutex::new(None);
+/// The same for one of the game's own stations with its own adverts. false: left as it is (its own programme is searched).
+unsafe fn its_own(station: usize, on: bool) -> bool {
+    let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((st, asset, own, words)) = kept.take() {
+        set_tables(st, &own);
+        for ((o, _), w) in RULES.iter().zip(words) { wd(asset + o, w); }
+    }
+    if !on { return false; }
+    let (asset, own) = (rq(station + ST_ASSET), tables(station));
+    if !crate::probe::writable(asset, 0x40) || !crate::probe::writable(station + TABLES[0], 0x30) { return false; }
+    let Some(adverts) = only_adverts(own[0], &crate::catalog::memory) else { return false };
+    *kept = Some((station, asset, own, RULES.map(|(o, _)| rd(asset + o))));
+    set_tables(station, &[adverts, own[1]]);
+    for (o, v) in RULES { wd(asset + o, v); }
+    true
+}
+/// The game's station with this name hash.
+pub fn station_of(hash: u32) -> Option<usize> {
+    match crate::game::radio_object(crate::image_base()) { 0 => None, r => find_in_list(r, hash).map(|f| f.1) }
+}
+
 #[inline] pub(crate) unsafe fn copy_row(e: usize, out: usize) { wd(out, rd(e)); wd(out + 4, rd(e + 4)); wq(out + 8, rq(e + 8)); wd(out + 0x10, rd(e + 0x10)); }
 
 /// The game's row scan, as the game does it, with our row after the game's rows. Runs on the game's script thread,
@@ -216,6 +330,114 @@ pub unsafe fn write_name(buf: usize, text: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Shaped as the station's table was in the game: 11 buckets, 7 categories, two of them sharing a bucket with another.
+    #[test]
+    fn every_category_leads_to_the_adverts() {
+        let list = |n: u32| Box::leak(Box::new([n as u64 | 16 << 32, 0x5000, 0, 0])).as_ptr() as usize;
+        let (adverts, other) = (list(3), list(6));
+        let node = |key: u32, value: usize, next: usize| Box::leak(Box::new([key as usize, value, next, 0])).as_ptr() as usize;
+        let build = |ad: u32| {
+            let mut heads = vec![0usize; 11];
+            heads[4] = node(0xaca2_a0c4, other, 0);
+            heads[5] = node(ad, adverts, node(0x2be4_2a81, other, 0));
+            heads[6] = node(0xe6c6_ca55, other, node(0x2bcb_ae7c, other, 0));
+            heads[8] = node(0xf2e0_deb8, other, 0);
+            heads[9] = node(0x68dc_f72c, other, 0);
+            (Vec::leak(heads).as_ptr() as usize, 11u32, 7u32)
+        };
+        let read = crate::catalog::memory;
+        let was = build(crate::catalog::ADVERT);
+        let now = only_adverts(was, &read).unwrap();
+        assert!(now.0 != was.0 && (now.1, now.2) == (11, 7));
+        for b in 0..11 {
+            let (mut x, mut y) = unsafe { (rq(was.0 + 8 * b), rq(now.0 + 8 * b)) };
+            while x != 0 {
+                unsafe {
+                    assert_eq!(rd(x), rd(y), "the same categories in the same order");
+                    assert_eq!(rq(y + 8), adverts);
+                    (x, y) = (rq(x + 0x10), rq(y + 0x10));
+                }
+            }
+            assert_eq!(y, 0);
+        }
+        assert!(only_adverts(build(0x1234), &read).is_none(), "no adverts category");
+        assert!(only_adverts((was.0, 11, 6), &read).is_none(), "another count than the game's");
+        assert!(only_adverts((8, 11, 7), &read).is_none(), "not readable");
+    }
+
+    static ONE: Mutex<()> = Mutex::new(());
+    #[test]
+    fn the_rules_come_from_the_template_and_go_again() {
+        let _g = ONE.lock();
+        let mut mem = vec![0u64; 0x400];
+        let (tpl, ours) = (mem.as_mut_ptr() as usize, mem.as_mut_ptr() as usize + 0xc00);
+        unsafe {
+            let theirs = tpl + 0x800; // not where one of our copies keeps its own
+            wq(tpl + ST_ASSET, theirs); wq(ours + ST_ASSET, ours + AS_OFF);
+            for k in 0..16 { wd(theirs + 4 * k, 100 + k as u32); wd(ours + AS_OFF + 4 * k, 7); }
+            let was = TEMPLATE_AT.swap(tpl, Ordering::SeqCst);
+            let words = || (0..16).map(|k| rd(ours + AS_OFF + 4 * k)).collect::<Vec<u32>>();
+            assert!(rules(ours, Some(tpl)));
+            assert_eq!(words(), [7, 7, 7, 7, 7, 105, 106, 107, 108, 109, 110, 7, 112, 113, 7, 7]);
+            assert!(rules(ours, None));
+            assert_eq!(words(), [7, 7, 7, 7, 7, u32::MAX, 0, 0, 0, 0, 0, 7, 0, 0, 7, 7]);
+            assert!(!rules(tpl, None) && rd(theirs + 0x18) == 106, "nothing lent: the game's own station is left alone");
+            TEMPLATE_AT.store(was, Ordering::SeqCst);
+        }
+    }
+
+    #[test]
+    fn a_lenders_tables_are_given_back() {
+        let _g = ONE.lock();
+        let mut mem = vec![0u64; 0x800];
+        let a = mem.as_mut_ptr() as usize;
+        let (tpl, ours, lender) = (a, a + 0x1000, a + 0x2000);
+        unsafe {
+            wq(tpl + ST_ASSET, tpl + 0x800); wq(lender + ST_ASSET, lender + 0x800); wq(ours + ST_ASSET, ours + AS_OFF);
+            wd(lender + 0x800 + 0x1c, 77);
+            let put = |s: usize, t: Tables| for (o, t) in TABLES.iter().zip(t) { wq(s + o, t.0); wd(s + o + 8, t.1); wd(s + o + 0x10, t.2); };
+            let (own, theirs): (Tables, Tables) = ([(0x5000, 11, 9), (0x6000, 29, 21)], [(0x7000, 29, 7), (0x8000, 11, 19)]);
+            put(tpl, own); put(ours, own); put(lender, theirs);
+            let was = TEMPLATE_AT.swap(tpl, Ordering::SeqCst);
+            assert!(rules(ours, Some(lender)) && tables(ours) == theirs && rd(ours + AS_OFF + 0x1c) == 77);
+            assert!(rules(ours, Some(tpl)) && tables(ours) == own, "another lender straight after");
+            assert!(rules(ours, Some(lender)) && rules(ours, None) && tables(ours) == own && rd(ours + AS_OFF + 0x1c) == 0);
+            assert!(tables(lender) == theirs);
+            put(lender, [(0, 0, 0), (0x8000, 11, 19)]);
+            assert!(rules(ours, Some(lender)) && tables(ours) == own, "a lender without tables");
+            assert!(rules(ours, None));
+            TEMPLATE_AT.store(was, Ordering::SeqCst);
+        }
+    }
+
+    #[test]
+    fn a_game_station_gets_everything_back() {
+        let _g = ONE.lock();
+        let mut mem = vec![0u64; 0x800];
+        let a = mem.as_mut_ptr() as usize;
+        let (st, asset, heads, node, list) = (a, a + 0x800, a + 0x1000, a + 0x1100, a + 0x1200);
+        unsafe {
+            wq(st + ST_ASSET, asset);
+            for k in 0..16 { wd(asset + 4 * k, 100 + k as u32); }
+            wq(heads, node); wq(node, crate::catalog::ADVERT as usize); wq(node + 8, list); wq(node + 0x10, node + 0x20);
+            wq(node + 0x20, 0x2be42a81); wq(node + 0x28, a + 0x1300);
+            wd(list, 5);
+            for (o, t) in TABLES.iter().zip([(heads, 1u32, 2u32), (a + 0x1400, 1, 3)]) { wq(st + o, t.0); wd(st + o + 8, t.1); wd(st + o + 0x10, t.2); }
+            let was = TEMPLATE_AT.swap(a + 0x2000, Ordering::SeqCst);
+            let look = || ((0..16).map(|k| rd(asset + 4 * k)).collect::<Vec<u32>>(), tables(st));
+            let before = look();
+            assert!(rules(st, Some(st)));
+            let (words, t) = look();
+            assert_eq!(words, [100, 101, 102, 103, 104, u32::MAX, 0, 0, 0, 0, 0, 111, 0, 0, 114, 115]);
+            assert!(t[0] != before.1[0] && t[1] == before.1[1]);
+            let music = rq(rq(t[0].0) + 0x10);
+            assert!(rd(music) == 0x2be42a81 && rq(music + 8) == list, "looking for a song finds an advert");
+            assert!(!rules(st, None) && look() == before);
+            assert!(rules(st, Some(st)) && rules(st, Some(st)) && !rules(st, None) && look() == before, "twice");
+            TEMPLATE_AT.store(was, Ordering::SeqCst);
+        }
+    }
 
     type Scan = unsafe extern "system" fn(usize, u16, u32, usize);
 

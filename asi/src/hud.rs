@@ -21,7 +21,6 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
-use windows_sys::Win32::UI::WindowsAndMessaging::{GetClientRect, GetForegroundWindow};
 
 // ---- settings and state (any thread) ----
 
@@ -120,7 +119,7 @@ pub fn set_song(title: &str, artist: &str) { with(|s| { s.title = title.to_strin
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Controller { PlayStation, Xbox }
 
-/// pad.rs, after each reading: whether d-pad left is held on a controller of this kind, with the game in front.
+/// pad.rs, after each reading: whether d-pad left is held on a controller of this kind, with the game on screen.
 pub fn wheel(held: bool, controller: Controller) {
     let was = HELD.swap(held, Ordering::Relaxed);
     if !held { return; }
@@ -315,6 +314,7 @@ struct Game {
     /// a tap while following the card: when, and how many card changes had been seen then (to notice a tap the card
     /// did not answer; the timer shows the song card then)
     tap: Option<(Instant, u32)>,
+    ads: crate::ads::Script,
 }
 
 static GAME: Mutex<Option<Game>> = Mutex::new(None);
@@ -349,7 +349,7 @@ pub unsafe extern "system" fn vise_plugin_init(host: *const Host, info: *mut Plu
             told: String::new(), faults: 0,
             alpha: 0.0, drawn_at: Instant::now(), meter: viz::Meter::new(),
             theirs: None, looked: Instant::now(), station: 0, polled: Instant::now(),
-            in_vehicle: false, linked: 0.0, was_shown: false, tap: None });
+            in_vehicle: false, linked: 0.0, was_shown: false, tap: None, ads: Default::default() });
     }
     0
 }
@@ -523,6 +523,9 @@ unsafe fn frame(game: &mut Game) {
     game.drawn_at = now;
     let presses = with(|s| std::mem::take(&mut s.presses));
     if game.faults >= 20 { viz::set_on(false); return; }
+    let mut ads = std::mem::take(&mut game.ads);
+    ads.tick(&mut |n, a| game.call(n, a));
+    game.ads = ads;
     // the game station the player's car radio plays (0: none): looked at ten times a second
     if game.polled.elapsed() >= Duration::from_millis(100) {
         game.polled = now;
@@ -532,6 +535,8 @@ unsafe fn frame(game: &mut Game) {
     let ours = game.station == 0 && ACTIVE.load(Ordering::Relaxed);
     let tuned = ours || game.station != 0;
     let their_db = with(|s| if s.settings.presets { s.settings.their_db(s.level) } else { 0.0 });
+    // an advert among our songs keeps to volume_db as they do
+    let their_db = if crate::ads::ON_AIR.load(Ordering::Relaxed) { with(|s| if s.settings.presets { s.settings.db(s.level) } else { s.settings.base_db }) } else { their_db };
     crate::inject::set_theirs(game.station, their_db);
     let held = HELD.load(Ordering::Relaxed);
     for at in presses {
@@ -619,14 +624,12 @@ unsafe fn frame(game: &mut Game) {
     draw(game, atlas, &placed, &view, card, row);
 }
 
-/// The game window's (width, height), for sizes and the font size to pick.
-unsafe fn screen() -> (f32, f32) {
-    let w = GetForegroundWindow();
-    let mut r = std::mem::zeroed();
-    if !w.is_null() && GetClientRect(w, &mut r) != 0 && r.right > r.left && r.bottom > r.top {
-        return ((r.right - r.left) as f32, (r.bottom - r.top) as f32);
-    }
-    (1920.0, 1080.0)
+/// The game window's (width, height), for sizes and the font size to pick; the last known one while there is none.
+fn screen() -> (f32, f32) {
+    static LAST: Mutex<(f32, f32)> = Mutex::new((1920.0, 1080.0));
+    let mut last = LAST.lock().unwrap_or_else(|p| p.into_inner());
+    if let Some(now) = crate::close::game_size() { *last = now; }
+    *last
 }
 
 /// The size whose glyphs were drawn nearest to `px` pixels.
@@ -711,7 +714,10 @@ impl Canvas<'_> {
             for (g, at) in &line {
                 if g.code == ' ' as u32 || g.code == 0xa0 { continue; }
                 let gx = (left + (at + g.xoff as f32) * dots).round();
-                self.sprite(((gx / px) + offset, (top / px) + offset, g.w as f32 * dots / px, g.h as f32 * dots / px), (g.x, g.y, g.w, g.h), color, a);
+                // without its last column, always empty: the box of "U" ends at the picture's own edge, where the game
+                // blends in the other side of the picture, the white square (a thin line right of the letter)
+                let w = g.w - 1;
+                self.sprite(((gx / px) + offset, (top / px) + offset, w as f32 * dots / px, g.h as f32 * dots / px), (g.x, g.y, w, g.h), color, a);
             }
         }
     }
@@ -808,6 +814,20 @@ unsafe fn draw(game: &mut Game, atlas: &'static Atlas, s: &Settings, v: &View, c
 mod follow_tests {
     use super::*;
 
+    /// line() leaves each glyph's last column out: nothing is lost, and no glyph reaches the picture's edge.
+    #[test]
+    fn a_glyphs_last_column_is_empty() {
+        let picture = include_bytes!("font.a8");
+        for (size, _, _, glyphs) in font_data::FONTS {
+            for &(code, x, y, w, h, _, _) in *glyphs {
+                if w == 0 { continue; }
+                let last = x as usize + w as usize - 1;
+                for row in y..y + h { assert_eq!(picture[row as usize * font_data::WIDTH as usize + last], 0, "size {size}, {code}"); }
+                assert!(last < font_data::WIDTH as usize);
+            }
+        }
+    }
+
     #[test]
     fn follows_the_game_card_only_when_it_may_show() {
         assert_eq!(follow_step(true, true, None), Follow { shown: true, use_timer: false });
@@ -903,5 +923,25 @@ mod tests {
         assert_eq!(s.db(Level::High), 10.0);
         assert_eq!(s.db(Level::Medium), 8.0);
         assert_eq!(Level::from_name(" high\n"), Some(Level::High));
+    }
+}
+
+#[cfg(test)]
+mod tick_tests {
+    use super::*;
+    unsafe extern "system" fn native(_: *mut c_void, _: u64, _: *mut NativeCtx) -> i32 { 1 }
+
+    /// The first script ticks come before the stations are set up: nothing of the game's to read yet (2026-12-31: the
+    /// adverts test read station 0 there, and the whole display was dead from then on).
+    #[test]
+    fn ticks_before_any_station_do_no_harm() {
+        crate::setup::CLONE.store(0, Ordering::SeqCst);
+        *GAME.lock().unwrap() = Some(Game { ctx: 0, invoke: native, unregister: None, atlas: None, asked: None, tries: 0,
+            told: String::new(), faults: 0, alpha: 0.0, drawn_at: Instant::now(), meter: viz::Meter::new(),
+            theirs: None, looked: Instant::now(), station: 0, polled: Instant::now(),
+            in_vehicle: false, linked: 0.0, was_shown: false, tap: None, ads: Default::default() });
+        for _ in 0..5 { unsafe { tick(std::ptr::null_mut(), 0.016); } }
+        assert!(GAME.try_lock().is_ok(), "still ticking");
+        *GAME.lock().unwrap() = None;
     }
 }

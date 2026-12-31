@@ -40,7 +40,7 @@ The mod (`.asi`), while the game runs:
 * records **Spotify's** audio only (not your microphone or other apps) so it can play through the game's radio
 * turns Spotify down in the Windows volume mixer, and restores it afterwards
 * plays, pauses and skips Spotify, and reads the song shown in Spotify's window
-* reads your controller, for skipping songs, changing volume and showing the on-screen display
+* reads your controller, for changing volume and showing the on-screen display
 * draws the song card and volume level over the game
 * reads Spotify's settings and local file list, to match loudness
 * connects to `accounts.spotify.com` and `api.spotify.com`

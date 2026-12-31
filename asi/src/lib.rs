@@ -35,6 +35,8 @@ pub mod history;
 pub mod http;
 pub mod silence;
 pub mod link;
+pub mod ads;
+pub mod catalog;
 pub mod artists;
 pub mod dance;
 pub mod beat;
